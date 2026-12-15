@@ -7,12 +7,30 @@ import re
 # Configuration entry keys
 CONF_BOT_TOKEN = "bot_token"  # noqa: S105
 CONF_ALLOWED_USER_IDS = "allowed_user_ids"
+CONF_CONNECTION_MODE = "connection_mode"
 CONF_MINIAPP_URL = "miniapp_url"
 CONF_MOUNT_PATH = "mount_path"
 CONF_ENABLE_WIDGETS = "enable_widgets"
 CONF_ENABLE_PARTY_MODE = "enable_party_mode"
 CONF_ENABLE_SEND_AUDIO = "enable_send_audio"
 CONF_POLL_TIMEOUT = "poll_timeout"
+
+# Connection modes & setup flow constants
+CONNECTION_MODE_AUTO = "auto"
+CONNECTION_MODE_REMOTE_ACCESS = "remote_access"
+CONNECTION_MODE_DIRECT_HTTPS = "direct_https"
+CONNECTION_MODE_BOT_ONLY = "bot_only"
+CONNECTION_MODES: tuple[str, ...] = (
+    CONNECTION_MODE_AUTO,
+    CONNECTION_MODE_REMOTE_ACCESS,
+    CONNECTION_MODE_DIRECT_HTTPS,
+    CONNECTION_MODE_BOT_ONLY,
+)
+DEFAULT_HOSTED_MINIAPP_URL = "https://trudenboy.github.io/ma-provider-telegram/app/"
+HEADER_TELEGRAM_INIT_DATA = "X-Telegram-Init-Data"
+PAIRING_START_PREFIX = "pair_"
+PAIRING_TIMEOUT_SECONDS = 120.0
+SETUP_PAIR_VIA_TELEGRAM = "pair_via_telegram"
 
 # Runtime defaults
 DEFAULT_MOUNT_PATH = "/telegram"
@@ -60,3 +78,71 @@ def parse_allowed_user_ids(raw: str) -> frozenset[int]:
             raise ValueError(msg)
         user_ids.add(user_id)
     return frozenset(user_ids)
+
+
+def merge_allowed_user_ids(existing_raw: str, new_user_id: int) -> str:
+    """
+    Add a positive Telegram user ID to an existing allowlist string.
+
+    Returns a sorted comma-separated string of unique positive numeric IDs.
+    """
+    if new_user_id <= 0:
+        msg = f"Telegram user ID must be positive: {new_user_id!r}"
+        raise ValueError(msg)
+    existing = set(parse_allowed_user_ids(existing_raw))
+    existing.add(new_user_id)
+    return ", ".join(str(uid) for uid in sorted(existing))
+
+
+def is_direct_https_url(url: str) -> bool:
+    """Return True if ``url`` is an HTTPS URL usable directly in Telegram WebView."""
+    cleaned = url.strip()
+    return cleaned.startswith("https://") and "/api/hassio_ingress/" not in cleaned
+
+
+def resolve_miniapp_url(
+    *,
+    connection_mode: str,
+    explicit_url: str,
+    external_url: str | None,
+    mount_path: str,
+    remote_id: str | None,
+    remote_connected: bool,
+    hosted_app_url: str = DEFAULT_HOSTED_MINIAPP_URL,
+) -> tuple[str, str]:
+    """
+    Resolve the effective ``(connection_mode, miniapp_url)`` pair from config and runtime state.
+
+    Supports ``auto``, ``remote_access``, ``direct_https``, and ``bot_only`` modes,
+    excluding Home Assistant Ingress paths that cannot open inside Telegram WebView.
+    """
+    mode = connection_mode if connection_mode in CONNECTION_MODES else CONNECTION_MODE_AUTO
+    clean_explicit = explicit_url.strip()
+    clean_external = (external_url or "").strip().rstrip("/")
+    clean_mount = normalize_mount_path(mount_path)
+    clean_remote = (remote_id or "").strip()
+
+    remote_url = (
+        f"{hosted_app_url.rstrip('/')}/#rid={clean_remote}&mount={clean_mount}"
+        if clean_remote
+        else ""
+    )
+    direct_url = (
+        clean_explicit
+        if is_direct_https_url(clean_explicit)
+        else (f"{clean_external}{clean_mount}/app" if is_direct_https_url(clean_external) else "")
+    )
+
+    if mode == CONNECTION_MODE_BOT_ONLY:
+        return (CONNECTION_MODE_BOT_ONLY, "")
+    if mode == CONNECTION_MODE_DIRECT_HTTPS:
+        return (CONNECTION_MODE_DIRECT_HTTPS, direct_url)
+    if mode == CONNECTION_MODE_REMOTE_ACCESS:
+        return (CONNECTION_MODE_REMOTE_ACCESS, remote_url)
+
+    # Auto mode: prefer explicit/external direct HTTPS, then live Remote Access, else bot-only.
+    if direct_url:
+        return (CONNECTION_MODE_DIRECT_HTTPS, direct_url)
+    if remote_url and remote_connected:
+        return (CONNECTION_MODE_REMOTE_ACCESS, remote_url)
+    return (CONNECTION_MODE_BOT_ONLY, "")

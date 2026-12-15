@@ -17,8 +17,11 @@ from provider.bot_api import TelegramAPIError
 from provider.constants import (
     CONF_ALLOWED_USER_IDS,
     CONF_BOT_TOKEN,
+    CONF_CONNECTION_MODE,
     CONF_MINIAPP_URL,
     CONF_MOUNT_PATH,
+    CONNECTION_MODE_AUTO,
+    HEADER_TELEGRAM_INIT_DATA,
 )
 
 from .conftest import build_aiohttp_app, make_manifest, make_provider_config
@@ -98,9 +101,25 @@ async def test_lifecycle_routes_and_fail_closed_updates(
         ),
         patch("provider.provider.TelegramBotClient.get_updates", side_effect=fake_get_updates),
         patch("provider.provider.TelegramBotClient.send_message", new=send_mock),
+        patch(
+            "provider.provider.TelegramBotClient.set_my_commands",
+            new=AsyncMock(return_value=True),
+        ) as set_cmds_mock,
+        patch(
+            "provider.provider.TelegramBotClient.set_chat_menu_button",
+            new=AsyncMock(return_value=True),
+        ) as set_menu_mock,
     ):
         await provider.handle_async_init()
         assert len(fake_webserver.routes) == 1
+        set_cmds_mock.assert_awaited_once()
+        set_menu_mock.assert_awaited_once_with(
+            menu_button={
+                "type": "web_app",
+                "text": "Music Assistant",
+                "web_app": {"url": "https://ma.example.com/telegram/app"},
+            }
+        )
 
         client = await aiohttp_client(build_aiohttp_app(fake_webserver))
         health_resp = await client.get("/telegram/health")
@@ -109,6 +128,8 @@ async def test_lifecycle_routes_and_fail_closed_updates(
         assert health["status"] == "ok"
         assert health["bot_username"] == "ma_bot"
         assert health["allowlist_configured"] is True
+        assert health["connection_mode"] == "direct_https"
+        assert health["miniapp_configured"] is True
 
         app_resp = await client.get("/telegram/app")
         assert app_resp.status == 200
@@ -255,6 +276,13 @@ async def test_miniapp_static_assets_and_auth_route(
             assert ok_resp.status == 200
             assert (await ok_resp.json())["token"] == "jwt_ok"
 
+            header_resp = await client.post(
+                "/telegram/auth",
+                headers={HEADER_TELEGRAM_INIT_DATA: "signed_via_header"},
+            )
+            assert header_resp.status == 200
+            assert (await header_resp.json())["token"] == "jwt_ok"
+
         with patch(
             "provider.provider.exchange_init_data_for_token",
             new=AsyncMock(side_effect=TelegramAuthError(403, "Telegram user is not authorized")),
@@ -263,4 +291,66 @@ async def test_miniapp_static_assets_and_auth_route(
             assert denied_resp.status == 403
             assert "not authorized" in (await denied_resp.json())["error"]
 
+        await provider.unload()
+
+
+async def test_auto_mode_uses_remote_access_when_connected(
+    mock_mass: MagicMock,
+    fake_webserver: FakeWebserver,
+) -> None:
+    """When ``external_url`` is absent, ``auto`` mode falls back to active WebRTC Remote ID."""
+    fake_webserver.external_url = None
+    fake_webserver.remote_access = MagicMock(remote_id="MA-9876-ZYXW", is_connected=True)
+    provider = await provider_setup(
+        mock_mass,
+        make_manifest(),
+        make_provider_config(
+            {
+                CONF_BOT_TOKEN: "123:ABC",
+                CONF_ALLOWED_USER_IDS: "42",
+                CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
+                CONF_MINIAPP_URL: "",
+            }
+        ),
+    )
+    send_mock = AsyncMock(return_value={"message_id": 1})
+
+    async def fake_get_updates(**_kwargs: Any) -> list[dict[str, Any]]:
+        await asyncio.sleep(0.05)
+        return []
+
+    with (
+        patch(
+            "provider.provider.TelegramBotClient.get_me",
+            new=AsyncMock(return_value={"username": "ma_bot"}),
+        ),
+        patch("provider.provider.TelegramBotClient.get_updates", side_effect=fake_get_updates),
+        patch("provider.provider.TelegramBotClient.send_message", new=send_mock),
+        patch(
+            "provider.provider.TelegramBotClient.set_my_commands",
+            new=AsyncMock(return_value=True),
+        ),
+        patch(
+            "provider.provider.TelegramBotClient.set_chat_menu_button",
+            new=AsyncMock(return_value=True),
+        ) as set_menu_mock,
+    ):
+        await provider.handle_async_init()
+        set_menu_mock.assert_awaited_once_with(
+            menu_button={
+                "type": "web_app",
+                "text": "Music Assistant",
+                "web_app": {
+                    "url": "https://trudenboy.github.io/ma-provider-telegram/app/#rid=MA-9876-ZYXW&mount=/telegram"
+                },
+            }
+        )
+        await provider._handle_update(
+            {"update_id": 1, "message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "/start"}}
+        )
+        assert send_mock.await_args is not None
+        assert (
+            send_mock.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"]
+            == "https://trudenboy.github.io/ma-provider-telegram/app/#rid=MA-9876-ZYXW&mount=/telegram"
+        )
         await provider.unload()

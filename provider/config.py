@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from music_assistant_models.config_entries import ConfigEntry
+from music_assistant_models.config_entries import ConfigEntry, ConfigValueOption
 from music_assistant_models.enums import ConfigEntryType
 
 from .constants import (
     CONF_ALLOWED_USER_IDS,
+    CONF_CONNECTION_MODE,
     CONF_ENABLE_PARTY_MODE,
     CONF_ENABLE_SEND_AUDIO,
     CONF_ENABLE_WIDGETS,
     CONF_MINIAPP_URL,
     CONF_MOUNT_PATH,
     CONF_POLL_TIMEOUT,
+    CONNECTION_MODE_AUTO,
+    CONNECTION_MODES,
     DEFAULT_MOUNT_PATH,
     DEFAULT_POLL_TIMEOUT,
     MAX_POLL_TIMEOUT,
@@ -31,6 +34,16 @@ def build_config_entries() -> tuple[ConfigEntry, ...]:
             default_value="",
             required=False,
             category="bot",
+        ),
+        ConfigEntry(
+            key=CONF_CONNECTION_MODE,
+            type=ConfigEntryType.STRING,
+            label=None,
+            description=None,
+            default_value=CONNECTION_MODE_AUTO,
+            options=[ConfigValueOption(value=mode) for mode in CONNECTION_MODES],
+            required=False,
+            category="miniapp",
         ),
         ConfigEntry(
             key=CONF_MINIAPP_URL,

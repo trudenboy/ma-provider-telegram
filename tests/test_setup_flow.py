@@ -5,11 +5,23 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from music_assistant.constants import CONF_PROVIDERS
+from music_assistant.models.setup_flow import StepExpiredError
 from provider.bot_api import TelegramAPIError
-from provider.constants import CONF_ALLOWED_USER_IDS, CONF_BOT_TOKEN, CONF_MINIAPP_URL
+from provider.constants import (
+    CONF_ALLOWED_USER_IDS,
+    CONF_BOT_TOKEN,
+    CONF_CONNECTION_MODE,
+    CONF_MINIAPP_URL,
+    CONNECTION_MODE_AUTO,
+    CONNECTION_MODE_REMOTE_ACCESS,
+    SETUP_PAIR_VIA_TELEGRAM,
+)
 from provider.setup_flow import run_setup
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
+
     from music_assistant_models.config_entries import ConfigEntry
 
 
@@ -18,12 +30,17 @@ def _make_session(
     answers_sequence: list[dict[str, Any]],
     *,
     instance_id: str | None = None,
+    expire_pairing: bool = False,
 ) -> MagicMock:
     session = MagicMock()
     session.mass = mock_mass
+    mock_mass.config.decrypt_string.side_effect = lambda val: val.removeprefix("enc:")
     session.context = MagicMock(domain="telegram", instance_id=instance_id)
     recorded_forms: list[tuple[list[ConfigEntry], str, dict[str, str] | None]] = []
+    recorded_external: list[dict[str, Any]] = []
     session.recorded_forms = recorded_forms
+    session.recorded_external = recorded_external
+    session.pairing_code_holder = [""]
 
     async def _fake_form(
         entries: list[ConfigEntry],
@@ -34,58 +51,109 @@ def _make_session(
         recorded_forms.append((entries, step_id, errors))
         return answers_sequence.pop(0)
 
+    async def _fake_external_until(
+        awaitable: Awaitable[Any],
+        url: str,
+        step_id: str = "auth",
+        **kwargs: Any,
+    ) -> Any:
+        recorded_external.append({"url": url, "step_id": step_id, **kwargs})
+        if "?start=" in url:
+            session.pairing_code_holder[0] = url.split("?start=", maxsplit=1)[1]
+        if expire_pairing:
+            close = getattr(awaitable, "close", None)
+            if callable(close):
+                close()
+            raise StepExpiredError
+        return await awaitable
+
     session.form = _fake_form
+    session.external_until = _fake_external_until
     session.finish = AsyncMock(return_value={"instance_id": "telegram_1"})
     return session
 
 
-async def test_run_setup_happy_path(mock_mass: MagicMock) -> None:
-    """``run_setup`` validates bot token via ``get_me`` and finishes with options."""
+async def test_run_setup_one_click_pairing_happy_path(mock_mass: MagicMock) -> None:
+    """``run_setup`` validates token, pairs user in 1 click via ``/start pair_*``, and finishes."""
     session = _make_session(
         mock_mass,
         [
             {
                 CONF_BOT_TOKEN: " 123:VALID ",
-                CONF_ALLOWED_USER_IDS: " 42, 100 ",
+                SETUP_PAIR_VIA_TELEGRAM: True,
+            },
+            {
+                CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
                 CONF_MINIAPP_URL: "https://ma.example.com/telegram/app",
-            }
+                CONF_ALLOWED_USER_IDS: "314223208",
+            },
         ],
     )
 
-    with patch(
-        "provider.setup_flow.TelegramBotClient.get_me",
-        new=AsyncMock(return_value={"username": "ma_bot"}),
+    async def _fake_get_updates(**kwargs: Any) -> list[dict[str, Any]]:
+        if kwargs.get("timeout") == 0:
+            return [{"update_id": 10, "message": {"text": "old"}}]
+        return [
+            {
+                "update_id": 11,
+                "message": {
+                    "from": {"id": 314223208},
+                    "chat": {"id": 314223208},
+                    "text": f"/start {session.pairing_code_holder[0]}",
+                },
+            }
+        ]
+
+    send_mock = AsyncMock(return_value={"message_id": 1})
+    with (
+        patch(
+            "provider.setup_flow.TelegramBotClient.get_me",
+            new=AsyncMock(return_value={"username": "ma_bot"}),
+        ),
+        patch("provider.setup_flow.TelegramBotClient.get_updates", side_effect=_fake_get_updates),
+        patch("provider.setup_flow.TelegramBotClient.send_message", new=send_mock),
     ):
         await run_setup(session)
 
-    assert len(session.recorded_forms) == 1
-    assert session.recorded_forms[0][1] == "credentials"
-    assert session.recorded_forms[0][2] is None
+    assert [step_id for _, step_id, _ in session.recorded_forms] == ["credentials", "connection"]
+    assert len(session.recorded_external) == 1
+    assert session.recorded_external[0]["url"].startswith("https://t.me/ma_bot?start=pair_")
+    # Paired user ID is pre-filled as default on the connection step.
+    conn_entries = session.recorded_forms[1][0]
+    allowed_entry = next(entry for entry in conn_entries if entry.key == CONF_ALLOWED_USER_IDS)
+    assert allowed_entry.default_value == "314223208"
+    send_mock.assert_awaited_once()
     session.finish.assert_awaited_once_with(
         {CONF_BOT_TOKEN: "123:VALID"},
         options={
-            CONF_ALLOWED_USER_IDS: "42, 100",
+            CONF_ALLOWED_USER_IDS: "314223208",
+            CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
             CONF_MINIAPP_URL: "https://ma.example.com/telegram/app",
         },
     )
 
 
-async def test_run_setup_loops_on_invalid_allowlist(mock_mass: MagicMock) -> None:
-    """Malformed ``allowed_user_ids`` returns form error and re-prompts."""
+async def test_run_setup_pairing_timeout_falls_back_to_manual(mock_mass: MagicMock) -> None:
+    """Timeout during 1-click pairing proceeds smoothly to manual allowlist input."""
     session = _make_session(
         mock_mass,
         [
             {
                 CONF_BOT_TOKEN: "123:VALID",
-                CONF_ALLOWED_USER_IDS: "alice",
-                CONF_MINIAPP_URL: "",
+                SETUP_PAIR_VIA_TELEGRAM: True,
             },
             {
-                CONF_BOT_TOKEN: "123:VALID",
-                CONF_ALLOWED_USER_IDS: "42",
+                CONF_CONNECTION_MODE: CONNECTION_MODE_REMOTE_ACCESS,
                 CONF_MINIAPP_URL: "",
+                CONF_ALLOWED_USER_IDS: "alice",
+            },
+            {
+                CONF_CONNECTION_MODE: CONNECTION_MODE_REMOTE_ACCESS,
+                CONF_MINIAPP_URL: "",
+                CONF_ALLOWED_USER_IDS: "42, 100",
             },
         ],
+        expire_pairing=True,
     )
 
     with patch(
@@ -94,29 +162,50 @@ async def test_run_setup_loops_on_invalid_allowlist(mock_mass: MagicMock) -> Non
     ):
         await run_setup(session)
 
-    assert len(session.recorded_forms) == 2
-    second_errors = session.recorded_forms[1][2]
-    assert second_errors is not None
-    assert CONF_ALLOWED_USER_IDS in second_errors
-    session.finish.assert_awaited_once()
+    assert [step_id for _, step_id, _ in session.recorded_forms] == [
+        "credentials",
+        "connection",
+        "connection",
+    ]
+    assert session.recorded_forms[2][2] is not None
+    assert CONF_ALLOWED_USER_IDS in session.recorded_forms[2][2]
+    session.finish.assert_awaited_once_with(
+        {CONF_BOT_TOKEN: "123:VALID"},
+        options={
+            CONF_ALLOWED_USER_IDS: "42, 100",
+            CONF_CONNECTION_MODE: CONNECTION_MODE_REMOTE_ACCESS,
+            CONF_MINIAPP_URL: "",
+        },
+    )
 
 
-async def test_run_setup_loops_on_invalid_token(mock_mass: MagicMock) -> None:
-    """Failed ``get_me`` verification returns field error on ``bot_token``."""
+async def test_run_setup_reconfigure_and_validation(mock_mass: MagicMock) -> None:
+    """Reconfigure preserves stored token, rejects invalid tokens, and blocks HA Ingress URLs."""
+    mock_mass.config.get.side_effect = lambda key: (
+        {
+            "values": {CONF_ALLOWED_USER_IDS: "42", CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO},
+            "setup_data": {CONF_BOT_TOKEN: "enc:123:EXISTING"},
+        }
+        if key == f"{CONF_PROVIDERS}/telegram_1"
+        else {}
+    )
     session = _make_session(
         mock_mass,
         [
+            {CONF_BOT_TOKEN: "123:BAD", SETUP_PAIR_VIA_TELEGRAM: False},
+            {CONF_BOT_TOKEN: "", SETUP_PAIR_VIA_TELEGRAM: False},
             {
-                CONF_BOT_TOKEN: "123:BAD",
+                CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
+                CONF_MINIAPP_URL: "https://ha.example.com/api/hassio_ingress/xyz/app",
                 CONF_ALLOWED_USER_IDS: "42",
-                CONF_MINIAPP_URL: "",
             },
             {
-                CONF_BOT_TOKEN: "123:GOOD",
-                CONF_ALLOWED_USER_IDS: "42",
+                CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
                 CONF_MINIAPP_URL: "",
+                CONF_ALLOWED_USER_IDS: "42",
             },
         ],
+        instance_id="telegram_1",
     )
 
     get_me_mock = AsyncMock(
@@ -128,11 +217,16 @@ async def test_run_setup_loops_on_invalid_token(mock_mass: MagicMock) -> None:
     with patch("provider.setup_flow.TelegramBotClient.get_me", new=get_me_mock):
         await run_setup(session)
 
-    assert len(session.recorded_forms) == 2
-    second_errors = session.recorded_forms[1][2]
-    assert second_errors is not None
-    assert "Unauthorized" in second_errors[CONF_BOT_TOKEN]
+    assert session.recorded_external == []
+    assert session.recorded_forms[1][2] is not None
+    assert "Unauthorized" in session.recorded_forms[1][2][CONF_BOT_TOKEN]
+    assert session.recorded_forms[3][2] is not None
+    assert CONF_MINIAPP_URL in session.recorded_forms[3][2]
     session.finish.assert_awaited_once_with(
-        {CONF_BOT_TOKEN: "123:GOOD"},
-        options={CONF_ALLOWED_USER_IDS: "42", CONF_MINIAPP_URL: ""},
+        {CONF_BOT_TOKEN: "123:EXISTING"},
+        options={
+            CONF_ALLOWED_USER_IDS: "42",
+            CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
+            CONF_MINIAPP_URL: "",
+        },
     )

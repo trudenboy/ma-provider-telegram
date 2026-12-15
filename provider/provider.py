@@ -21,13 +21,17 @@ from .config import build_config_entries
 from .constants import (
     CONF_ALLOWED_USER_IDS,
     CONF_BOT_TOKEN,
+    CONF_CONNECTION_MODE,
     CONF_MINIAPP_URL,
     CONF_MOUNT_PATH,
     CONF_POLL_TIMEOUT,
+    CONNECTION_MODE_AUTO,
     DEFAULT_MOUNT_PATH,
     DEFAULT_POLL_TIMEOUT,
+    HEADER_TELEGRAM_INIT_DATA,
     normalize_mount_path,
     parse_allowed_user_ids,
+    resolve_miniapp_url,
 )
 
 if TYPE_CHECKING:
@@ -144,6 +148,7 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
             method="*",
         )
         self._poll_task = self.mass.create_task(self._run_polling_loop())
+        await self._sync_bot_profile()
         LOGGER.info(
             "Telegram provider initialized (bot=@%s, mount=%s, allowlist_size=%s)",
             self._bot_username or "unknown",
@@ -202,6 +207,7 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         )
 
         if rel_path == "/health":
+            resolved_mode, resolved_url = self._resolve_effective_miniapp()
             return web.json_response(
                 {
                     "status": "ok",
@@ -209,6 +215,8 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
                     "bot_username": self._bot_username,
                     "mount_path": self._mount_path,
                     "allowlist_configured": bool(self._allowed_user_ids),
+                    "connection_mode": resolved_mode,
+                    "miniapp_configured": bool(resolved_url),
                 }
             )
         if rel_path == "/telegram-web-app.js":
@@ -235,16 +243,21 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
 
     async def _handle_auth_request(self, request: web.Request) -> web.StreamResponse:
         """Exchange Telegram WebApp ``initData`` for a Music Assistant JWT."""
-        try:
-            body: Any = await request.json()
-        except ValueError, aiohttp.ContentTypeError:
-            return web.json_response(
-                {"error": "Invalid JSON body"},
-                status=400,
-                headers={"Cache-Control": "no-store"},
-            )
+        header_init_data = request.headers.get(HEADER_TELEGRAM_INIT_DATA, "").strip()
+        if header_init_data:
+            init_data: Any = header_init_data
+        else:
+            try:
+                body: Any = await request.json()
+            except ValueError, aiohttp.ContentTypeError:
+                return web.json_response(
+                    {"error": "Invalid JSON body"},
+                    status=400,
+                    headers={"Cache-Control": "no-store"},
+                )
 
-        init_data = body.get("init_data") if isinstance(body, dict) else None
+            init_data = body.get("init_data") if isinstance(body, dict) else None
+
         if not isinstance(init_data, str) or not init_data.strip():
             return web.json_response(
                 {"error": "init_data is required"},
@@ -354,7 +367,7 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         command = text.split(maxsplit=1)[0].split("@", maxsplit=1)[0].lower() if text else ""
 
         if command == "/start":
-            miniapp_url = str(self.get_config_value(CONF_MINIAPP_URL, "") or "").strip()
+            _, miniapp_url = self._resolve_effective_miniapp()
             reply_markup: dict[str, Any] | None = None
             if miniapp_url.startswith("https://"):
                 reply_markup = {
@@ -378,3 +391,52 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
                 chat_id,
                 f"Connected to Music Assistant (@{self._bot_username or 'bot'}). Players: {len(players)}.",
             )
+
+    def _resolve_effective_miniapp(self) -> tuple[str, str]:
+        """Resolve effective ``(connection_mode, miniapp_url)`` from config and MA webserver."""
+        raw_mode = self.get_config_value(CONF_CONNECTION_MODE, CONNECTION_MODE_AUTO)
+        connection_mode = raw_mode if isinstance(raw_mode, str) else CONNECTION_MODE_AUTO
+        raw_url = self.get_config_value(CONF_MINIAPP_URL, "")
+        explicit_url = raw_url if isinstance(raw_url, str) else ""
+
+        webserver = getattr(self.mass, "webserver", None)
+        raw_external = getattr(webserver, "external_url", None)
+        external_url = raw_external if isinstance(raw_external, str) else None
+        remote_access = getattr(webserver, "remote_access", None)
+        raw_remote_id = getattr(remote_access, "remote_id", None)
+        remote_id = raw_remote_id if isinstance(raw_remote_id, str) else None
+        raw_connected = getattr(remote_access, "is_connected", False)
+        remote_connected = raw_connected if isinstance(raw_connected, bool) else False
+
+        return resolve_miniapp_url(
+            connection_mode=connection_mode,
+            explicit_url=explicit_url,
+            external_url=external_url,
+            mount_path=self._mount_path,
+            remote_id=remote_id,
+            remote_connected=remote_connected,
+        )
+
+    async def _sync_bot_profile(self) -> None:
+        """Auto-register Telegram slash commands and Menu Button (best-effort)."""
+        if self._bot_client is None:
+            return
+        commands = [
+            {"command": "start", "description": "Open Music Assistant"},
+            {"command": "status", "description": "Show active players"},
+        ]
+        _, miniapp_url = self._resolve_effective_miniapp()
+        menu_button: dict[str, Any] = (
+            {
+                "type": "web_app",
+                "text": "Music Assistant",
+                "web_app": {"url": miniapp_url},
+            }
+            if miniapp_url.startswith("https://")
+            else {"type": "commands"}
+        )
+        try:
+            await self._bot_client.set_my_commands(commands)
+            await self._bot_client.set_chat_menu_button(menu_button=menu_button)
+        except (TelegramAPIError, aiohttp.ClientError, TimeoutError) as err:
+            LOGGER.warning("Failed to sync Telegram bot commands/menu button: %s", err)

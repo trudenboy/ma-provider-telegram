@@ -9,13 +9,27 @@
       "label": "Bot Token",
       "description": "Secret Telegram bot token issued by @BotFather."
     },
+    "pair_via_telegram": {
+      "label": "Pair my Telegram account in 1 click",
+      "description": "Open your bot in Telegram and tap Start so Music Assistant detects your user ID automatically."
+    },
     "allowed_user_ids": {
       "label": "Allowed Telegram user IDs",
       "description": "Comma- or space-separated numeric Telegram user IDs allowed to interact with the bot. Leave empty to deny all users (fail-closed)."
     },
+    "connection_mode": {
+      "label": "Connection mode",
+      "description": "How Telegram launches the Mini App. Auto uses an explicit or external HTTPS URL when available, or Music Assistant Remote Access (WebRTC) when connected.",
+      "options": {
+        "auto": "Auto (recommended)",
+        "remote_access": "Zero-Config Remote Access (WebRTC)",
+        "direct_https": "Direct HTTPS (Reverse Proxy)",
+        "bot_only": "Chat bot only (no Mini App)"
+      }
+    },
     "miniapp_url": {
-      "label": "Mini App HTTPS URL",
-      "description": "Fixed HTTPS origin registered in @BotFather for the Mini App (required by Telegram Bot API 10.2+)."
+      "label": "Mini App HTTPS URL (optional)",
+      "description": "Custom HTTPS URL pointing to /telegram/app for Direct HTTPS mode. Leave blank to auto-detect from MA External URL or use Zero-Config Remote Access."
     },
     "mount_path": {
       "label": "Webserver mount path",
@@ -41,7 +55,15 @@
   "setup_flow": {
     "credentials": {
       "title": "Connect Telegram Bot",
-      "description": "Enter the bot token from @BotFather and at least one allowed numeric Telegram user ID."
+      "description": "Paste the Bot Token from @BotFather. Next you can link your Telegram account in 1 click without looking up numeric IDs."
+    },
+    "pairing": {
+      "title": "Link your Telegram account",
+      "description": "Open {0} in Telegram and press Start to authorize your account automatically, or wait for timeout to enter an ID manually."
+    },
+    "connection": {
+      "title": "Choose Connection Mode",
+      "description": "Detected setup: {0}. Confirm your connection mode and authorized Telegram user IDs."
     }
   }
 }

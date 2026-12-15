@@ -23,6 +23,8 @@ class FakeWebserver:
     def __init__(self, base_url: str = "http://localhost:8095") -> None:
         """Initialize the fake webserver with an empty route list."""
         self.base_url = base_url
+        self.external_url: str | None = None
+        self.remote_access: Any = None
         self.routes: list[tuple[str, Any, str]] = []
 
     def register_dynamic_route(

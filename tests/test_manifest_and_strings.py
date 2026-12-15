@@ -39,8 +39,14 @@ def test_strings_json_covers_all_config_entries_and_categories() -> None:
 
     assert setup_flow["credentials"]["title"]
     assert setup_flow["credentials"]["description"]
+    assert setup_flow["pairing"]["title"]
+    assert setup_flow["pairing"]["description"]
+    assert setup_flow["connection"]["title"]
+    assert setup_flow["connection"]["description"]
     assert config_entries["bot_token"]["label"]
     assert config_entries["bot_token"]["description"]
+    assert config_entries["pair_via_telegram"]["label"]
+    assert config_entries["pair_via_telegram"]["description"]
 
     entries = build_config_entries()
     assert entries
@@ -54,3 +60,7 @@ def test_strings_json_covers_all_config_entries_and_categories() -> None:
         assert key in config_entries, f"missing strings.json entry for {key!r}"
         assert config_entries[key].get("label")
         assert config_entries[key].get("description")
+        if entry.options:
+            opt_labels = config_entries[key].get("options", {})
+            for opt in entry.options:
+                assert str(opt.value) in opt_labels, f"missing option {opt.value!r} for {key!r}"

@@ -193,6 +193,37 @@ class TelegramBotClient:
         result = await self._request("answerWidgetQuery", payload)
         return bool(result)
 
+    async def answer_callback_query(
+        self,
+        callback_query_id: str,
+        *,
+        text: str | None = None,
+    ) -> bool:
+        """Acknowledge an inline keyboard ``callback_query``."""
+        payload: dict[str, Any] = {"callback_query_id": callback_query_id}
+        if text is not None:
+            payload["text"] = text
+        result = await self._request("answerCallbackQuery", payload)
+        return bool(result)
+
+    async def set_my_commands(self, commands: Sequence[dict[str, str]]) -> bool:
+        """Register the bot's slash command menu via ``setMyCommands``."""
+        result = await self._request("setMyCommands", {"commands": list(commands)})
+        return bool(result)
+
+    async def set_chat_menu_button(
+        self,
+        *,
+        menu_button: dict[str, Any],
+        chat_id: int | None = None,
+    ) -> bool:
+        """Configure the chat Menu Button globally or for a single chat."""
+        payload: dict[str, Any] = {"menu_button": menu_button}
+        if chat_id is not None:
+            payload["chat_id"] = chat_id
+        result = await self._request("setChatMenuButton", payload)
+        return bool(result)
+
     async def _request(
         self,
         method: str,

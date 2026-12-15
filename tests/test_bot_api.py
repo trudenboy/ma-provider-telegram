@@ -15,7 +15,16 @@ from provider.bot_api import (
     TelegramBotClient,
     validate_webapp_init_data,
 )
-from provider.constants import normalize_mount_path, parse_allowed_user_ids
+from provider.constants import (
+    CONNECTION_MODE_BOT_ONLY,
+    CONNECTION_MODE_DIRECT_HTTPS,
+    CONNECTION_MODE_REMOTE_ACCESS,
+    is_direct_https_url,
+    merge_allowed_user_ids,
+    normalize_mount_path,
+    parse_allowed_user_ids,
+    resolve_miniapp_url,
+)
 
 
 def _sign_init_data(fields: dict[str, str], bot_token: str) -> str:
@@ -41,6 +50,57 @@ def test_parse_allowed_user_ids() -> None:
         parse_allowed_user_ids("123, alice")
     with pytest.raises(ValueError, match="positive"):
         parse_allowed_user_ids("0")
+
+
+def test_merge_allowed_user_ids_and_direct_url_helpers() -> None:
+    """``merge_allowed_user_ids`` and URL/mode resolution behave deterministically."""
+    assert merge_allowed_user_ids("", 42) == "42"
+    assert merge_allowed_user_ids("100, 42", 7) == "7, 42, 100"
+    with pytest.raises(ValueError, match="positive"):
+        merge_allowed_user_ids("", 0)
+
+    assert is_direct_https_url("https://ma.example.com/telegram/app") is True
+    assert is_direct_https_url("http://192.168.1.10:8095/telegram/app") is False
+    assert is_direct_https_url("https://ha.example.com/api/hassio_ingress/abc/app") is False
+
+    assert resolve_miniapp_url(
+        connection_mode="auto",
+        explicit_url="",
+        external_url="https://ma.example.com",
+        mount_path="/telegram",
+        remote_id="MA-1234-ABCD",
+        remote_connected=True,
+    ) == (CONNECTION_MODE_DIRECT_HTTPS, "https://ma.example.com/telegram/app")
+
+    assert resolve_miniapp_url(
+        connection_mode="auto",
+        explicit_url="",
+        external_url="https://ha.example.com/api/hassio_ingress/xyz",
+        mount_path="/telegram",
+        remote_id="MA-1234-ABCD",
+        remote_connected=True,
+    ) == (
+        CONNECTION_MODE_REMOTE_ACCESS,
+        "https://trudenboy.github.io/ma-provider-telegram/app/#rid=MA-1234-ABCD&mount=/telegram",
+    )
+
+    assert resolve_miniapp_url(
+        connection_mode="auto",
+        explicit_url="",
+        external_url=None,
+        mount_path="/telegram",
+        remote_id="MA-1234-ABCD",
+        remote_connected=False,
+    ) == (CONNECTION_MODE_BOT_ONLY, "")
+
+    assert resolve_miniapp_url(
+        connection_mode=CONNECTION_MODE_BOT_ONLY,
+        explicit_url="https://ma.example.com/telegram/app",
+        external_url="https://ma.example.com",
+        mount_path="/telegram",
+        remote_id="MA-1234-ABCD",
+        remote_connected=True,
+    ) == (CONNECTION_MODE_BOT_ONLY, "")
 
 
 def test_validate_webapp_init_data_valid_and_failures() -> None:
@@ -87,6 +147,8 @@ async def test_telegram_bot_client_calls_and_errors(aiohttp_client: Any) -> None
             return web.json_response({"ok": True, "result": True})
         if method == "answerWidgetQuery":
             return web.json_response({"ok": True, "result": True})
+        if method in {"answerCallbackQuery", "setMyCommands", "setChatMenuButton"}:
+            return web.json_response({"ok": True, "result": True})
         return web.json_response(
             {"ok": False, "error_code": 400, "description": "Bad Request"},
             status=400,
@@ -113,6 +175,18 @@ async def test_telegram_bot_client_calls_and_errors(aiohttp_client: Any) -> None
 
     assert await bot.edit_message_widget_data(42, 100, '{"state":"paused"}') is True
     assert await bot.answer_widget_query("wq1", text="Paused") is True
+    assert await bot.answer_callback_query("cb1", text="OK") is True
+    assert await bot.set_my_commands([{"command": "start", "description": "Open"}]) is True
+    assert (
+        await bot.set_chat_menu_button(
+            menu_button={
+                "type": "web_app",
+                "text": "Music Assistant",
+                "web_app": {"url": "https://ma.example.com/telegram/app"},
+            }
+        )
+        is True
+    )
 
     with pytest.raises(TelegramAPIError, match="Bad Request"):
         await bot.send_message(42, "fail")

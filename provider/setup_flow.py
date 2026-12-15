@@ -2,57 +2,136 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import secrets
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
-from music_assistant_models.config_entries import ConfigEntry
+from music_assistant_models.config_entries import ConfigEntry, ConfigValueOption
 from music_assistant_models.enums import ConfigEntryType
 
 from music_assistant.constants import CONF_PROVIDERS
+from music_assistant.models.setup_flow import StepExpiredError
 
 from .bot_api import TelegramAPIError, TelegramBotClient
 from .constants import (
     CONF_ALLOWED_USER_IDS,
     CONF_BOT_TOKEN,
+    CONF_CONNECTION_MODE,
     CONF_MINIAPP_URL,
+    CONF_MOUNT_PATH,
+    CONNECTION_MODE_AUTO,
+    CONNECTION_MODE_BOT_ONLY,
+    CONNECTION_MODE_DIRECT_HTTPS,
+    CONNECTION_MODE_REMOTE_ACCESS,
+    CONNECTION_MODES,
+    DEFAULT_MOUNT_PATH,
+    PAIRING_START_PREFIX,
+    PAIRING_TIMEOUT_SECONDS,
+    SETUP_PAIR_VIA_TELEGRAM,
+    is_direct_https_url,
+    merge_allowed_user_ids,
     parse_allowed_user_ids,
+    resolve_miniapp_url,
 )
 
 if TYPE_CHECKING:
+    from music_assistant.mass import MusicAssistant
     from music_assistant.models.setup_flow import SetupSession
 
 
 async def run_setup(session: SetupSession) -> None:
-    """Collect, validate, and verify Telegram bot credentials and access settings."""
-    existing_allowed, existing_miniapp, existing_encrypted_token = _load_existing_state(session)
+    """Collect bot credentials, optionally pair in 1 click, and configure connection mode."""
+    (
+        existing_allowed,
+        existing_mode,
+        existing_miniapp,
+        existing_mount,
+        existing_encrypted_token,
+    ) = _load_existing_state(session)
     has_existing_token = bool(existing_encrypted_token)
+
+    bot_token, bot_username, client, pair_via_telegram = await _step_credentials(
+        session,
+        has_existing_token=has_existing_token,
+        existing_encrypted_token=existing_encrypted_token,
+        default_pair=not bool(existing_allowed),
+    )
+
+    if pair_via_telegram and bot_username:
+        pairing_code = f"{PAIRING_START_PREFIX}{secrets.token_hex(8)}"
+        deep_link = f"https://t.me/{bot_username}?start={pairing_code}"
+        with contextlib.suppress(StepExpiredError):
+            paired_user_id = await session.external_until(
+                _wait_for_pairing(client, pairing_code),
+                url=deep_link,
+                step_id="pairing",
+                expires_in=PAIRING_TIMEOUT_SECONDS,
+                translation_params=[f"@{bot_username}"],
+                copy_text=deep_link,
+            )
+            existing_allowed = merge_allowed_user_ids(existing_allowed, paired_user_id)
+
+    final_allowed, final_mode, final_miniapp = await _step_connection(
+        session,
+        existing_allowed=existing_allowed,
+        existing_mode=existing_mode,
+        existing_miniapp=existing_miniapp,
+        existing_mount=existing_mount,
+    )
+
+    await session.finish(
+        {CONF_BOT_TOKEN: bot_token},
+        options={
+            CONF_ALLOWED_USER_IDS: final_allowed,
+            CONF_CONNECTION_MODE: final_mode,
+            CONF_MINIAPP_URL: final_miniapp,
+        },
+    )
+
+
+async def _step_credentials(
+    session: SetupSession,
+    *,
+    has_existing_token: bool,
+    existing_encrypted_token: str | None,
+    default_pair: bool,
+) -> tuple[str, str, TelegramBotClient, bool]:
+    """Prompt for Bot Token and 1-click pairing option, verifying via ``getMe``."""
     errors: dict[str, str] | None = None
+    pair_choice = default_pair
 
     while True:
-        entries = _build_setup_entries(
-            has_existing_token=has_existing_token,
-            existing_allowed=existing_allowed,
-            existing_miniapp=existing_miniapp,
-        )
         answers = await session.form(
-            entries,
+            [
+                ConfigEntry(
+                    key=CONF_BOT_TOKEN,
+                    type=ConfigEntryType.SECURE_STRING,
+                    label=None,
+                    description=None,
+                    required=not has_existing_token,
+                    category="bot",
+                ),
+                ConfigEntry(
+                    key=SETUP_PAIR_VIA_TELEGRAM,
+                    type=ConfigEntryType.BOOLEAN,
+                    label=None,
+                    description=None,
+                    default_value=pair_choice,
+                    required=False,
+                    category="bot",
+                ),
+            ],
             step_id="credentials",
             errors=errors,
-            last_step=True,
+            last_step=False,
         )
 
         raw_token = answers.get(CONF_BOT_TOKEN)
         submitted_token = raw_token.strip() if isinstance(raw_token, str) else ""
-        raw_allowed = answers.get(CONF_ALLOWED_USER_IDS)
-        existing_allowed = raw_allowed.strip() if isinstance(raw_allowed, str) else ""
-        raw_miniapp = answers.get(CONF_MINIAPP_URL)
-        existing_miniapp = raw_miniapp.strip() if isinstance(raw_miniapp, str) else ""
-
-        try:
-            parse_allowed_user_ids(existing_allowed)
-        except ValueError as err:
-            errors = {CONF_ALLOWED_USER_IDS: str(err)}
-            continue
+        if SETUP_PAIR_VIA_TELEGRAM in answers:
+            pair_choice = bool(answers[SETUP_PAIR_VIA_TELEGRAM])
 
         if submitted_token:
             bot_token = submitted_token
@@ -64,42 +143,210 @@ async def run_setup(session: SetupSession) -> None:
 
         client = TelegramBotClient(session.mass.http_session, bot_token)
         try:
-            await client.get_me()
+            profile = await client.get_me()
         except (TelegramAPIError, aiohttp.ClientError, TimeoutError) as err:
             errors = {CONF_BOT_TOKEN: f"Failed to verify Telegram bot token: {err}"}
             continue
 
-        await session.finish(
-            {CONF_BOT_TOKEN: bot_token},
-            options={
-                CONF_ALLOWED_USER_IDS: existing_allowed,
-                CONF_MINIAPP_URL: existing_miniapp,
-            },
+        bot_username = str(profile.get("username") or "").strip()
+        return bot_token, bot_username, client, pair_choice
+
+
+async def _step_connection(
+    session: SetupSession,
+    *,
+    existing_allowed: str,
+    existing_mode: str,
+    existing_miniapp: str,
+    existing_mount: str,
+) -> tuple[str, str, str]:
+    """Show auto-detected endpoint summary and confirm mode, URL, and allowlist."""
+    errors: dict[str, str] | None = None
+    mode = existing_mode
+    miniapp_url = existing_miniapp
+    allowed_ids = existing_allowed
+    summary = _detect_connection_summary(
+        session.mass,
+        mount_path=existing_mount,
+        explicit_url=existing_miniapp,
+    )
+
+    while True:
+        answers = await session.form(
+            [
+                ConfigEntry(
+                    key=CONF_CONNECTION_MODE,
+                    type=ConfigEntryType.STRING,
+                    label=None,
+                    description=None,
+                    default_value=mode,
+                    options=[ConfigValueOption(value=opt) for opt in CONNECTION_MODES],
+                    required=False,
+                    category="miniapp",
+                ),
+                ConfigEntry(
+                    key=CONF_MINIAPP_URL,
+                    type=ConfigEntryType.STRING,
+                    label=None,
+                    description=None,
+                    default_value=miniapp_url,
+                    required=False,
+                    category="miniapp",
+                ),
+                ConfigEntry(
+                    key=CONF_ALLOWED_USER_IDS,
+                    type=ConfigEntryType.STRING,
+                    label=None,
+                    description=None,
+                    default_value=allowed_ids,
+                    required=False,
+                    category="bot",
+                ),
+            ],
+            step_id="connection",
+            errors=errors,
+            last_step=True,
+            translation_params=[summary],
         )
-        return
+
+        raw_mode = answers.get(CONF_CONNECTION_MODE)
+        if isinstance(raw_mode, str) and raw_mode in CONNECTION_MODES:
+            mode = raw_mode
+        raw_miniapp = answers.get(CONF_MINIAPP_URL)
+        miniapp_url = raw_miniapp.strip() if isinstance(raw_miniapp, str) else ""
+        raw_allowed = answers.get(CONF_ALLOWED_USER_IDS)
+        allowed_ids = raw_allowed.strip() if isinstance(raw_allowed, str) else ""
+
+        try:
+            parse_allowed_user_ids(allowed_ids)
+        except ValueError as err:
+            errors = {CONF_ALLOWED_USER_IDS: str(err)}
+            continue
+
+        if miniapp_url and not is_direct_https_url(miniapp_url):
+            errors = {
+                CONF_MINIAPP_URL: (
+                    "Mini App URL must start with https:// and cannot use a Home Assistant Ingress path"
+                )
+            }
+            continue
+
+        return allowed_ids, mode, miniapp_url
 
 
-def _load_existing_state(session: SetupSession) -> tuple[str, str, str | None]:
+async def _wait_for_pairing(client: TelegramBotClient, pairing_code: str) -> int:
+    """Poll ``getUpdates`` for ``/start <pairing_code>`` and return the sender's user ID."""
+    offset: int | None = None
+    with contextlib.suppress(TelegramAPIError, aiohttp.ClientError, TimeoutError):
+        backlog = await client.get_updates(timeout=0, allowed_updates=("message",))
+        for item in backlog:
+            update_id = item.get("update_id")
+            if isinstance(update_id, int):
+                offset = update_id + 1
+
+    while True:
+        try:
+            updates = await client.get_updates(
+                offset=offset,
+                timeout=10,
+                allowed_updates=("message",),
+            )
+        except asyncio.CancelledError:
+            raise
+        except TelegramAPIError, aiohttp.ClientError, TimeoutError:
+            await asyncio.sleep(2.0)
+            continue
+
+        for update in updates:
+            update_id = update.get("update_id")
+            if isinstance(update_id, int):
+                offset = update_id + 1
+
+            message = update.get("message")
+            if not isinstance(message, dict):
+                continue
+            sender = message.get("from")
+            sender_id = sender.get("id") if isinstance(sender, dict) else None
+            if not isinstance(sender_id, int) or sender_id <= 0:
+                continue
+
+            parts = str(message.get("text") or "").strip().split(maxsplit=1)
+            cmd = parts[0].split("@", maxsplit=1)[0].lower() if parts else ""
+            arg = parts[1].strip() if len(parts) > 1 else ""
+            if cmd == "/start" and arg == pairing_code:
+                chat = message.get("chat")
+                chat_id = chat.get("id") if isinstance(chat, dict) else None
+                if isinstance(chat_id, int):
+                    with contextlib.suppress(TelegramAPIError, aiohttp.ClientError, TimeoutError):
+                        await client.send_message(
+                            chat_id,
+                            "Paired with Music Assistant! Return to Music Assistant to finish setup.",
+                        )
+                return sender_id
+
+
+def _detect_connection_summary(
+    mass: MusicAssistant,
+    *,
+    mount_path: str,
+    explicit_url: str,
+) -> str:
+    """Build a human-readable summary of the detected endpoint for the setup UI."""
+    webserver = getattr(mass, "webserver", None)
+    raw_external = getattr(webserver, "external_url", None)
+    external_url = raw_external if isinstance(raw_external, str) else None
+    remote_access = getattr(webserver, "remote_access", None)
+    raw_remote_id = getattr(remote_access, "remote_id", None)
+    remote_id = raw_remote_id if isinstance(raw_remote_id, str) else None
+    raw_connected = getattr(remote_access, "is_connected", False)
+    remote_connected = raw_connected if isinstance(raw_connected, bool) else False
+
+    mode, url = resolve_miniapp_url(
+        connection_mode=CONNECTION_MODE_AUTO,
+        explicit_url=explicit_url,
+        external_url=external_url,
+        mount_path=mount_path,
+        remote_id=remote_id,
+        remote_connected=remote_connected,
+    )
+    if mode == CONNECTION_MODE_DIRECT_HTTPS and url:
+        return f"Direct HTTPS ({url})"
+    if mode == CONNECTION_MODE_REMOTE_ACCESS and remote_id:
+        return f"Zero-Config WebRTC (Remote ID {remote_id})"
+    if mode == CONNECTION_MODE_BOT_ONLY and remote_id and not remote_connected:
+        return "Bot-only (enable Remote Access in MA Network settings for zero-config Mini App)"
+    return "Bot-only (no external HTTPS URL or active Remote Access detected)"
+
+
+def _load_existing_state(session: SetupSession) -> tuple[str, str, str, str, str | None]:
     """Load stored values when reconfiguring an existing provider instance."""
     instance_id = session.context.instance_id
     if not instance_id:
-        return "", "", None
+        return "", CONNECTION_MODE_AUTO, "", DEFAULT_MOUNT_PATH, None
 
     raw_conf: Any = session.mass.config.get(f"{CONF_PROVIDERS}/{instance_id}")
     if not isinstance(raw_conf, dict):
-        return "", "", None
+        return "", CONNECTION_MODE_AUTO, "", DEFAULT_MOUNT_PATH, None
 
     values = raw_conf.get("values")
     setup_data = raw_conf.get("setup_data")
     allowed = ""
+    mode = CONNECTION_MODE_AUTO
     miniapp = ""
+    mount = DEFAULT_MOUNT_PATH
     if isinstance(values, dict):
         raw_allowed = values.get(CONF_ALLOWED_USER_IDS)
         if isinstance(raw_allowed, str):
             allowed = raw_allowed
+        raw_mode = values.get(CONF_CONNECTION_MODE)
+        if isinstance(raw_mode, str) and raw_mode in CONNECTION_MODES:
+            mode = raw_mode
         raw_miniapp = values.get(CONF_MINIAPP_URL)
         if isinstance(raw_miniapp, str):
             miniapp = raw_miniapp
+        raw_mount = values.get(CONF_MOUNT_PATH)
+        if isinstance(raw_mount, str) and raw_mount.strip():
+            mount = raw_mount
 
     encrypted_token: str | None = None
     if isinstance(setup_data, dict):
@@ -107,41 +354,4 @@ def _load_existing_state(session: SetupSession) -> tuple[str, str, str | None]:
         if isinstance(raw_token, str) and raw_token:
             encrypted_token = raw_token
 
-    return allowed, miniapp, encrypted_token
-
-
-def _build_setup_entries(
-    *,
-    has_existing_token: bool,
-    existing_allowed: str,
-    existing_miniapp: str,
-) -> list[ConfigEntry]:
-    """Build de-literalized form entries for the Telegram setup step."""
-    return [
-        ConfigEntry(
-            key=CONF_BOT_TOKEN,
-            type=ConfigEntryType.SECURE_STRING,
-            label=None,
-            description=None,
-            required=not has_existing_token,
-            category="bot",
-        ),
-        ConfigEntry(
-            key=CONF_ALLOWED_USER_IDS,
-            type=ConfigEntryType.STRING,
-            label=None,
-            description=None,
-            default_value=existing_allowed,
-            required=False,
-            category="bot",
-        ),
-        ConfigEntry(
-            key=CONF_MINIAPP_URL,
-            type=ConfigEntryType.STRING,
-            label=None,
-            description=None,
-            default_value=existing_miniapp,
-            required=False,
-            category="miniapp",
-        ),
-    ]
+    return allowed, mode, miniapp, mount, encrypted_token
