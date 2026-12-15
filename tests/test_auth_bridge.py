@@ -16,7 +16,7 @@ from music_assistant_models.auth import AuthToken, User, UserRole
 from provider.auth_bridge import TelegramAuthError, exchange_init_data_for_token
 
 if TYPE_CHECKING:
-    from tests.conftest import FakeWebserver
+    from .conftest import FakeWebserver
 
 
 def _sign_init_data(user_id: int, bot_token: str, *, auth_date: int | None = None) -> str:

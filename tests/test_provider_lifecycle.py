@@ -20,10 +20,11 @@ from provider.constants import (
     CONF_MINIAPP_URL,
     CONF_MOUNT_PATH,
 )
-from tests.conftest import build_aiohttp_app, make_manifest, make_provider_config
+
+from .conftest import build_aiohttp_app, make_manifest, make_provider_config
 
 if TYPE_CHECKING:
-    from tests.conftest import FakeWebserver
+    from .conftest import FakeWebserver
 
 
 async def test_setup_fails_without_token(mock_mass: MagicMock) -> None:

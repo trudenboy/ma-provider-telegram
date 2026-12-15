@@ -115,4 +115,4 @@ async def test_telegram_bot_client_calls_and_errors(aiohttp_client: Any) -> None
     assert await bot.answer_widget_query("wq1", text="Paused") is True
 
     with pytest.raises(TelegramAPIError, match="Bad Request"):
-        await bot.send_message(42, "fail")  # type: ignore[unreachable]
+        await bot.send_message(42, "fail")
