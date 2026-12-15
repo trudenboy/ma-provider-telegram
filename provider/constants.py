@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import inspect
 import ipaddress
 import re
+from pathlib import Path
+from typing import Any
+
+# Provider identity & path
+PROVIDER_DOMAIN = "telegram"
+PROVIDER_DIR = Path(__file__).resolve().parent
 
 # Configuration entry keys
 CONF_BOT_TOKEN = "bot_token"  # noqa: S105
@@ -124,6 +131,14 @@ def diagnose_publish_ip(publish_ip: str | None) -> tuple[bool, str]:
             f"Streamserver publish_ip ({cleaned}) looks like a Docker bridge address; set your host LAN IP in Settings -> System -> Network.",
         )
     return (True, f"Streamserver publish_ip ({cleaned}) looks reachable on LAN.")
+
+
+async def ensure_provider_strings_loaded(mass: Any) -> None:
+    """Ensure ``strings.json`` and ``translations/*.json`` are loaded for this provider."""
+    translations = getattr(mass, "translations", None)
+    loader = getattr(translations, "load_provider_strings", None)
+    if inspect.iscoroutinefunction(loader):
+        await loader(PROVIDER_DOMAIN, str(PROVIDER_DIR))
 
 
 def is_direct_https_url(url: str) -> bool:

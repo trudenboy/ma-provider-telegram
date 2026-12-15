@@ -15,6 +15,8 @@ from provider.constants import (
     CONF_MINIAPP_URL,
     CONNECTION_MODE_AUTO,
     CONNECTION_MODE_REMOTE_ACCESS,
+    PROVIDER_DIR,
+    PROVIDER_DOMAIN,
     SETUP_PAIR_VIA_TELEGRAM,
 )
 from provider.setup_flow import (
@@ -252,4 +254,31 @@ async def test_run_setup_reconfigure_and_validation(mock_mass: MagicMock) -> Non
             CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
             CONF_MINIAPP_URL: "",
         },
+    )
+
+
+async def test_run_setup_loads_provider_strings(mock_mass: MagicMock) -> None:
+    """``run_setup`` eagerly registers ``strings.json`` and translations with MA."""
+    mock_mass.translations = MagicMock()
+    mock_mass.translations.load_provider_strings = AsyncMock()
+    session = _make_session(
+        mock_mass,
+        [
+            {CONF_BOT_TOKEN: "123:VALID", SETUP_PAIR_VIA_TELEGRAM: False},
+            {
+                CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
+                CONF_MINIAPP_URL: "",
+                CONF_ALLOWED_USER_IDS: "42",
+            },
+        ],
+    )
+
+    with patch(
+        "provider.setup_flow.TelegramBotClient.get_me",
+        new=AsyncMock(return_value={"username": "ma_bot"}),
+    ):
+        await run_setup(session)
+
+    mock_mass.translations.load_provider_strings.assert_awaited_once_with(
+        PROVIDER_DOMAIN, str(PROVIDER_DIR)
     )

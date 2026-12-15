@@ -31,6 +31,7 @@ from .constants import (
     PAIRING_TIMEOUT_SECONDS,
     SETUP_PAIR_VIA_TELEGRAM,
     diagnose_publish_ip,
+    ensure_provider_strings_loaded,
     is_direct_https_url,
     merge_allowed_user_ids,
     parse_allowed_user_ids,
@@ -54,6 +55,7 @@ DOCS_MINIAPP_URL = "https://trudenboy.github.io/ma-provider-telegram/features/mi
 
 async def run_setup(session: SetupSession) -> None:
     """Collect bot credentials, optionally pair in 1 click, and configure connection mode."""
+    await ensure_provider_strings_loaded(session.mass)
     (
         existing_allowed,
         existing_mode,

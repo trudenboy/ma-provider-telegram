@@ -38,6 +38,7 @@ from .constants import (
     INVITE_START_PREFIX,
     INVITE_TTL_SECONDS,
     diagnose_publish_ip,
+    ensure_provider_strings_loaded,
     merge_allowed_user_ids,
     normalize_mount_path,
     parse_allowed_user_ids,
@@ -106,10 +107,12 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Return Config entries to configure this provider."""
+        await ensure_provider_strings_loaded(self.mass)
         return build_config_entries()
 
     async def handle_async_init(self) -> None:
         """Validate configuration, verify bot credentials, mount routes, and start polling."""
+        await ensure_provider_strings_loaded(self.mass)
         raw_token = self.get_setup_value(CONF_BOT_TOKEN)
         bot_token = raw_token.strip() if isinstance(raw_token, str) else ""
         if not bot_token:
