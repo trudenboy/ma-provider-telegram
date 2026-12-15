@@ -5,21 +5,33 @@
     "features": "Bot & Player Features"
   },
   "config_entries": {
+    "setup_token_configured_hint": {
+      "label": "A Bot Token is already stored securely. Leave Bot Token empty to keep using it."
+    },
+    "setup_pairing_timeout_alert": {
+      "label": "One-click pairing timed out. Open [@userinfobot](https://t.me/userinfobot) to copy your numeric Telegram ID below, or finish setup and generate an invite link in Telegram Connect."
+    },
+    "setup_remote_access_hint": {
+      "label": "No public HTTPS URL or active Remote Access detected. You can finish setup in Chat bot only mode (/now, /players, /search) or enable Settings → System → Remote Access in Music Assistant to unlock the Zero-Config Mini App without port forwarding."
+    },
+    "setup_docker_ip_alert": {
+      "label": "Streamserver currently advertises {0}, which looks unreachable by LAN speakers. If audio does not play, set your host LAN IP in Settings → System → Network → Streamserver."
+    },
     "bot_token": {
       "label": "Bot Token",
-      "description": "Secret Telegram bot token issued by @BotFather."
+      "description": "HTTP API token created with [@BotFather](https://t.me/BotFather) (`/newbot`), formatted like `123456789:ABC...`."
     },
     "pair_via_telegram": {
-      "label": "Pair my Telegram account in 1 click",
-      "description": "Open your bot in Telegram and tap Start so Music Assistant detects your user ID automatically."
+      "label": "Pair my Telegram account in 1 click (recommended)",
+      "description": "Next step opens your new bot in Telegram so pressing Start automatically adds your user ID — no manual lookup needed."
     },
     "allowed_user_ids": {
       "label": "Allowed Telegram user IDs",
-      "description": "Comma- or space-separated numeric Telegram user IDs allowed to interact with the bot. Leave empty to deny all users (fail-closed)."
+      "description": "Comma- or space-separated numeric Telegram user IDs allowed to control Music Assistant (fail-closed: empty denies everyone). Don't know your ID? Ask [@userinfobot](https://t.me/userinfobot) or create a 1-click invite in **Telegram Connect**."
     },
     "connection_mode": {
       "label": "Connection mode",
-      "description": "How Telegram launches the Mini App. Auto uses an explicit or external HTTPS URL when available, or Music Assistant Remote Access (WebRTC) when connected.",
+      "description": "How Telegram opens the Mini App:\n- **Auto:** Uses Direct HTTPS if configured, otherwise Zero-Config WebRTC when Remote Access is connected.\n- **Zero-Config Remote Access (WebRTC):** Works behind NAT, Docker, or Home Assistant OS without a domain or SSL certificate.\n- **Direct HTTPS:** Connects straight to your reverse proxy / Cloudflare Tunnel / Tailscale Funnel.\n- **Chat bot only:** Disables the Mini App button; control everything via `/now`, `/players`, and `/search`.",
       "options": {
         "auto": "Auto (recommended)",
         "remote_access": "Zero-Config Remote Access (WebRTC)",
@@ -29,11 +41,11 @@
     },
     "miniapp_url": {
       "label": "Mini App HTTPS URL (optional)",
-      "description": "Custom HTTPS URL pointing to /telegram/app for Direct HTTPS mode. Leave blank to auto-detect from MA External URL or use Zero-Config Remote Access."
+      "description": "Only needed for custom reverse-proxy setups in **Direct HTTPS** mode (e.g. `https://ma.example.com/telegram/app`). Leave blank for **Auto** or **Zero-Config Remote Access**, and do not paste Home Assistant Ingress URLs."
     },
     "mount_path": {
       "label": "Webserver mount path",
-      "description": "Path prefix on Music Assistant's webserver where the Mini App shell and health endpoint are served."
+      "description": "Path prefix on Music Assistant's webserver where the Mini App shell, auth bridge, and health endpoint are served."
     },
     "enable_widgets": {
       "label": "Enable Now Playing HTML Widgets",
@@ -54,16 +66,16 @@
   },
   "setup_flow": {
     "credentials": {
-      "title": "Connect Telegram Bot",
-      "description": "Paste the Bot Token from @BotFather. Next you can link your Telegram account in 1 click without looking up numeric IDs."
+      "title": "Step 1: Create & Connect Telegram Bot",
+      "description": "Follow these steps to create a bot:\n\n1. Open [@BotFather](https://t.me/BotFather) in Telegram and send `/newbot`.\n2. Choose a display name and a unique username ending in `bot` (for example `my_home_ma_bot`).\n3. Copy the HTTP API **Bot Token** returned by @BotFather and paste it below.\n4. Keep **Pair my Telegram account in 1 click** enabled so you do not have to look up numeric user IDs manually.\n\n*You do not need `/newapp` in @BotFather — Music Assistant configures your Menu Button and commands automatically.*"
     },
     "pairing": {
-      "title": "Link your Telegram account",
-      "description": "Open {0} in Telegram and press Start to authorize your account automatically, or wait for timeout to enter an ID manually."
+      "title": "Step 2: Pair Your Telegram Account",
+      "description": "1. Click the button below to open **{0}** in Telegram (or copy the link to open it on your phone).\n2. Press **Start** inside Telegram to send the one-time verification code.\n3. Return here — Music Assistant detects your ID automatically and continues to the final step.\n\n*If you skip or time out after 2 minutes, you can still enter your numeric ID from [@userinfobot](https://t.me/userinfobot) on the next screen.*"
     },
     "connection": {
-      "title": "Choose Connection Mode",
-      "description": "Detected setup: {0}. Confirm your connection mode and authorized Telegram user IDs."
+      "title": "Step 3: Connection Mode & Access",
+      "description": "**Auto-detected endpoint:** `{0}`\n\n- **No domain / behind NAT / Home Assistant OS?** Keep **Auto** (with Settings → System → Remote Access enabled) or choose **Zero-Config Remote Access (WebRTC)** — Music Assistant uses its built-in encrypted WebRTC gateway and does not require port forwarding or SSL.\n- **Own HTTPS domain (nginx, Cloudflare, Tailscale)?** Leave **Auto** (if External URL is set) or choose **Direct HTTPS**.\n- **Chat-only / Linux Desktop fallback:** Commands `/now`, `/players`, `/search`, `/invite` work in every mode without HTTPS or WebView."
     }
   },
   "page": {

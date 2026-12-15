@@ -30,6 +30,7 @@ from .constants import (
     PAIRING_START_PREFIX,
     PAIRING_TIMEOUT_SECONDS,
     SETUP_PAIR_VIA_TELEGRAM,
+    diagnose_publish_ip,
     is_direct_https_url,
     merge_allowed_user_ids,
     parse_allowed_user_ids,
@@ -39,6 +40,16 @@ from .constants import (
 if TYPE_CHECKING:
     from music_assistant.mass import MusicAssistant
     from music_assistant.models.setup_flow import SetupSession
+
+SETUP_TOKEN_CONFIGURED_HINT = "setup_token_configured_hint"  # noqa: S105
+SETUP_PAIRING_TIMEOUT_ALERT = "setup_pairing_timeout_alert"
+SETUP_REMOTE_ACCESS_HINT = "setup_remote_access_hint"
+SETUP_DOCKER_IP_ALERT = "setup_docker_ip_alert"
+
+BOTFATHER_URL = "https://t.me/BotFather"
+USERINFOBOT_URL = "https://t.me/userinfobot"
+DOCS_CONFIG_URL = "https://trudenboy.github.io/ma-provider-telegram/configuration/"
+DOCS_MINIAPP_URL = "https://trudenboy.github.io/ma-provider-telegram/features/mini-app/"
 
 
 async def run_setup(session: SetupSession) -> None:
@@ -59,10 +70,11 @@ async def run_setup(session: SetupSession) -> None:
         default_pair=not bool(existing_allowed),
     )
 
+    pairing_timed_out = False
     if pair_via_telegram and bot_username:
         pairing_code = f"{PAIRING_START_PREFIX}{secrets.token_hex(8)}"
         deep_link = f"https://t.me/{bot_username}?start={pairing_code}"
-        with contextlib.suppress(StepExpiredError):
+        try:
             paired_user_id = await session.external_until(
                 _wait_for_pairing(client, pairing_code),
                 url=deep_link,
@@ -72,6 +84,8 @@ async def run_setup(session: SetupSession) -> None:
                 copy_text=deep_link,
             )
             existing_allowed = merge_allowed_user_ids(existing_allowed, paired_user_id)
+        except StepExpiredError:
+            pairing_timed_out = True
 
     final_allowed, final_mode, final_miniapp = await _step_connection(
         session,
@@ -79,6 +93,7 @@ async def run_setup(session: SetupSession) -> None:
         existing_mode=existing_mode,
         existing_miniapp=existing_miniapp,
         existing_mount=existing_mount,
+        pairing_timed_out=pairing_timed_out,
     )
 
     await session.finish(
@@ -103,13 +118,26 @@ async def _step_credentials(
     pair_choice = default_pair
 
     while True:
-        answers = await session.form(
+        entries: list[ConfigEntry] = []
+        if has_existing_token:
+            entries.append(
+                ConfigEntry(
+                    key=SETUP_TOKEN_CONFIGURED_HINT,
+                    type=ConfigEntryType.LABEL,
+                    label=None,
+                    description=None,
+                    required=False,
+                    category="bot",
+                )
+            )
+        entries.extend(
             [
                 ConfigEntry(
                     key=CONF_BOT_TOKEN,
                     type=ConfigEntryType.SECURE_STRING,
                     label=None,
                     description=None,
+                    help_link=BOTFATHER_URL,
                     required=not has_existing_token,
                     category="bot",
                 ),
@@ -122,7 +150,11 @@ async def _step_credentials(
                     required=False,
                     category="bot",
                 ),
-            ],
+            ]
+        )
+
+        answers = await session.form(
+            entries,
             step_id="credentials",
             errors=errors,
             last_step=False,
@@ -159,50 +191,31 @@ async def _step_connection(
     existing_mode: str,
     existing_miniapp: str,
     existing_mount: str,
+    pairing_timed_out: bool,
 ) -> tuple[str, str, str]:
-    """Show auto-detected endpoint summary and confirm mode, URL, and allowlist."""
+    """Show auto-detected endpoint summary, contextual alerts, and confirm connection."""
     errors: dict[str, str] | None = None
     mode = existing_mode
     miniapp_url = existing_miniapp
     allowed_ids = existing_allowed
-    summary = _detect_connection_summary(
+    summary, detected_mode, publish_ip, publish_ip_ok = _detect_connection_state(
         session.mass,
         mount_path=existing_mount,
         explicit_url=existing_miniapp,
     )
 
     while True:
+        entries = _build_connection_entries(
+            mode=mode,
+            miniapp_url=miniapp_url,
+            allowed_ids=allowed_ids,
+            detected_mode=detected_mode,
+            pairing_timed_out=pairing_timed_out,
+            publish_ip=publish_ip,
+            publish_ip_ok=publish_ip_ok,
+        )
         answers = await session.form(
-            [
-                ConfigEntry(
-                    key=CONF_CONNECTION_MODE,
-                    type=ConfigEntryType.STRING,
-                    label=None,
-                    description=None,
-                    default_value=mode,
-                    options=[ConfigValueOption(value=opt) for opt in CONNECTION_MODES],
-                    required=False,
-                    category="miniapp",
-                ),
-                ConfigEntry(
-                    key=CONF_MINIAPP_URL,
-                    type=ConfigEntryType.STRING,
-                    label=None,
-                    description=None,
-                    default_value=miniapp_url,
-                    required=False,
-                    category="miniapp",
-                ),
-                ConfigEntry(
-                    key=CONF_ALLOWED_USER_IDS,
-                    type=ConfigEntryType.STRING,
-                    label=None,
-                    description=None,
-                    default_value=allowed_ids,
-                    required=False,
-                    category="bot",
-                ),
-            ],
+            entries,
             step_id="connection",
             errors=errors,
             last_step=True,
@@ -232,6 +245,93 @@ async def _step_connection(
             continue
 
         return allowed_ids, mode, miniapp_url
+
+
+def _build_connection_entries(
+    *,
+    mode: str,
+    miniapp_url: str,
+    allowed_ids: str,
+    detected_mode: str,
+    pairing_timed_out: bool,
+    publish_ip: str | None,
+    publish_ip_ok: bool,
+) -> list[ConfigEntry]:
+    """Assemble contextual alert banners and connection inputs cleanly without literals."""
+    entries: list[ConfigEntry] = []
+    if pairing_timed_out and not allowed_ids:
+        entries.append(
+            ConfigEntry(
+                key=SETUP_PAIRING_TIMEOUT_ALERT,
+                type=ConfigEntryType.ALERT,
+                label=None,
+                description=None,
+                help_link=USERINFOBOT_URL,
+                required=False,
+                category="bot",
+            )
+        )
+    if detected_mode == CONNECTION_MODE_BOT_ONLY:
+        entries.append(
+            ConfigEntry(
+                key=SETUP_REMOTE_ACCESS_HINT,
+                type=ConfigEntryType.ALERT,
+                label=None,
+                description=None,
+                help_link=DOCS_CONFIG_URL,
+                required=False,
+                category="miniapp",
+            )
+        )
+    if publish_ip and not publish_ip_ok:
+        entries.append(
+            ConfigEntry(
+                key=SETUP_DOCKER_IP_ALERT,
+                type=ConfigEntryType.ALERT,
+                label=None,
+                description=None,
+                translation_params=[publish_ip],
+                required=False,
+                category="miniapp",
+            )
+        )
+
+    entries.extend(
+        [
+            ConfigEntry(
+                key=CONF_CONNECTION_MODE,
+                type=ConfigEntryType.STRING,
+                label=None,
+                description=None,
+                default_value=mode,
+                options=[ConfigValueOption(value=opt) for opt in CONNECTION_MODES],
+                help_link=DOCS_CONFIG_URL,
+                required=False,
+                category="miniapp",
+            ),
+            ConfigEntry(
+                key=CONF_MINIAPP_URL,
+                type=ConfigEntryType.STRING,
+                label=None,
+                description=None,
+                default_value=miniapp_url,
+                help_link=DOCS_MINIAPP_URL,
+                required=False,
+                category="miniapp",
+            ),
+            ConfigEntry(
+                key=CONF_ALLOWED_USER_IDS,
+                type=ConfigEntryType.STRING,
+                label=None,
+                description=None,
+                default_value=allowed_ids,
+                help_link=USERINFOBOT_URL,
+                required=False,
+                category="bot",
+            ),
+        ]
+    )
+    return entries
 
 
 async def _wait_for_pairing(client: TelegramBotClient, pairing_code: str) -> int:
@@ -285,13 +385,13 @@ async def _wait_for_pairing(client: TelegramBotClient, pairing_code: str) -> int
                 return sender_id
 
 
-def _detect_connection_summary(
+def _detect_connection_state(
     mass: MusicAssistant,
     *,
     mount_path: str,
     explicit_url: str,
-) -> str:
-    """Build a human-readable summary of the detected endpoint for the setup UI."""
+) -> tuple[str, str, str | None, bool]:
+    """Inspect MA URLs, Remote Access, and LAN streamserver IP for the setup UI."""
     webserver = getattr(mass, "webserver", None)
     raw_external = getattr(webserver, "external_url", None)
     external_url = raw_external if isinstance(raw_external, str) else None
@@ -310,12 +410,23 @@ def _detect_connection_summary(
         remote_connected=remote_connected,
     )
     if mode == CONNECTION_MODE_DIRECT_HTTPS and url:
-        return f"Direct HTTPS ({url})"
-    if mode == CONNECTION_MODE_REMOTE_ACCESS and remote_id:
-        return f"Zero-Config WebRTC (Remote ID {remote_id})"
-    if mode == CONNECTION_MODE_BOT_ONLY and remote_id and not remote_connected:
-        return "Bot-only (enable Remote Access in MA Network settings for zero-config Mini App)"
-    return "Bot-only (no external HTTPS URL or active Remote Access detected)"
+        summary = f"Direct HTTPS ({url})"
+    elif mode == CONNECTION_MODE_REMOTE_ACCESS and remote_id:
+        summary = f"Zero-Config WebRTC (Remote ID {remote_id})"
+    elif mode == CONNECTION_MODE_BOT_ONLY and remote_id and not remote_connected:
+        summary = "Bot-only (enable Remote Access in MA Network settings for zero-config Mini App)"
+    else:
+        summary = "Bot-only (no external HTTPS URL or active Remote Access detected)"
+
+    streams = getattr(mass, "streams", None)
+    raw_publish_ip = getattr(streams, "publish_ip", None)
+    publish_ip = (
+        raw_publish_ip.strip()
+        if isinstance(raw_publish_ip, str) and raw_publish_ip.strip()
+        else None
+    )
+    publish_ip_ok = diagnose_publish_ip(publish_ip)[0] if publish_ip else True
+    return summary, mode, publish_ip, publish_ip_ok
 
 
 def _load_existing_state(session: SetupSession) -> tuple[str, str, str, str, str | None]:

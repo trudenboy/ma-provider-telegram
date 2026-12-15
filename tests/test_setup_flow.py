@@ -17,7 +17,15 @@ from provider.constants import (
     CONNECTION_MODE_REMOTE_ACCESS,
     SETUP_PAIR_VIA_TELEGRAM,
 )
-from provider.setup_flow import run_setup
+from provider.setup_flow import (
+    BOTFATHER_URL,
+    SETUP_DOCKER_IP_ALERT,
+    SETUP_PAIRING_TIMEOUT_ALERT,
+    SETUP_REMOTE_ACCESS_HINT,
+    SETUP_TOKEN_CONFIGURED_HINT,
+    USERINFOBOT_URL,
+    run_setup,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -118,10 +126,14 @@ async def test_run_setup_one_click_pairing_happy_path(mock_mass: MagicMock) -> N
     assert [step_id for _, step_id, _ in session.recorded_forms] == ["credentials", "connection"]
     assert len(session.recorded_external) == 1
     assert session.recorded_external[0]["url"].startswith("https://t.me/ma_bot?start=pair_")
+    cred_entries = session.recorded_forms[0][0]
+    bot_token_entry = next(entry for entry in cred_entries if entry.key == CONF_BOT_TOKEN)
+    assert bot_token_entry.help_link == BOTFATHER_URL
     # Paired user ID is pre-filled as default on the connection step.
     conn_entries = session.recorded_forms[1][0]
     allowed_entry = next(entry for entry in conn_entries if entry.key == CONF_ALLOWED_USER_IDS)
     assert allowed_entry.default_value == "314223208"
+    assert allowed_entry.help_link == USERINFOBOT_URL
     send_mock.assert_awaited_once()
     session.finish.assert_awaited_once_with(
         {CONF_BOT_TOKEN: "123:VALID"},
@@ -134,7 +146,8 @@ async def test_run_setup_one_click_pairing_happy_path(mock_mass: MagicMock) -> N
 
 
 async def test_run_setup_pairing_timeout_falls_back_to_manual(mock_mass: MagicMock) -> None:
-    """Timeout during 1-click pairing proceeds smoothly to manual allowlist input."""
+    """Timeout during 1-click pairing surfaces helpful alerts and manual allowlist input."""
+    mock_mass.streams = MagicMock(publish_ip="172.21.0.2")
     session = _make_session(
         mock_mass,
         [
@@ -167,6 +180,14 @@ async def test_run_setup_pairing_timeout_falls_back_to_manual(mock_mass: MagicMo
         "connection",
         "connection",
     ]
+    conn_keys = [entry.key for entry in session.recorded_forms[1][0]]
+    assert SETUP_PAIRING_TIMEOUT_ALERT in conn_keys
+    assert SETUP_REMOTE_ACCESS_HINT in conn_keys
+    assert SETUP_DOCKER_IP_ALERT in conn_keys
+    docker_alert = next(
+        entry for entry in session.recorded_forms[1][0] if entry.key == SETUP_DOCKER_IP_ALERT
+    )
+    assert docker_alert.translation_params == ["172.21.0.2"]
     assert session.recorded_forms[2][2] is not None
     assert CONF_ALLOWED_USER_IDS in session.recorded_forms[2][2]
     session.finish.assert_awaited_once_with(
@@ -218,6 +239,8 @@ async def test_run_setup_reconfigure_and_validation(mock_mass: MagicMock) -> Non
         await run_setup(session)
 
     assert session.recorded_external == []
+    cred_keys = [entry.key for entry in session.recorded_forms[0][0]]
+    assert SETUP_TOKEN_CONFIGURED_HINT in cred_keys
     assert session.recorded_forms[1][2] is not None
     assert "Unauthorized" in session.recorded_forms[1][2][CONF_BOT_TOKEN]
     assert session.recorded_forms[3][2] is not None

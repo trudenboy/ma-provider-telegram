@@ -1,0 +1,84 @@
+{
+  "config_categories": {
+    "bot": "Telegram-бот",
+    "miniapp": "Mini App",
+    "features": "Функции бота и плеера"
+  },
+  "config_entries": {
+    "setup_token_configured_hint": {
+      "label": "Токен бота уже сохранён. Оставьте поле «Токен бота» пустым, чтобы продолжить использовать его."
+    },
+    "setup_pairing_timeout_alert": {
+      "label": "Время быстрой привязки истекло. Откройте [@userinfobot](https://t.me/userinfobot), скопируйте свой числовой ID и вставьте ниже — либо завершите настройку и создайте ссылку-приглашение на странице «Telegram Connect»."
+    },
+    "setup_remote_access_hint": {
+      "label": "Не обнаружен внешний HTTPS-адрес или активный Remote Access. Можно завершить настройку в режиме «Только чат-бот» (`/now`, `/players`, `/search`) или включить «Настройки → Система → Удалённый доступ (Remote Access)» в Music Assistant, чтобы Mini App работал без домена и проброса портов."
+    },
+    "setup_docker_ip_alert": {
+      "label": "Streamserver сейчас публикует адрес {0}, который может быть недоступен для колонок в локальной сети. Если звук не пойдёт на колонку, укажите LAN IP хоста в Настройки → Система → Сеть → Streamserver."
+    },
+    "bot_token": {
+      "label": "Токен бота (Bot Token)",
+      "description": "Токен HTTP API от [@BotFather](https://t.me/BotFather) (команда `/newbot`), вида `123456789:ABC...`."
+    },
+    "pair_via_telegram": {
+      "label": "Привязать мой Telegram в 1 клик (рекомендуется)",
+      "description": "На следующем шаге откроется ваш бот в Telegram — нажмите «Start», и Music Assistant сам определит ваш ID без сторонних ботов."
+    },
+    "allowed_user_ids": {
+      "label": "Разрешённые Telegram User ID",
+      "description": "Числовые ID пользователей Telegram через запятую или пробел (по умолчанию доступ закрыт всем). Не знаете ID? Узнайте его у [@userinfobot](https://t.me/userinfobot) или создайте одноразовую ссылку в **Telegram Connect**."
+    },
+    "connection_mode": {
+      "label": "Режим подключения",
+      "description": "Способ запуска Mini App из Telegram:\n- **Авто:** Прямой HTTPS (если настроен) или Zero-Config WebRTC через Remote Access.\n- **Zero-Config Remote Access (WebRTC):** Работает за NAT, в Docker и на Home Assistant OS без домена и SSL-сертификатов.\n- **Прямой HTTPS:** Подключение напрямую к вашему reverse proxy / Cloudflare Tunnel / Tailscale.\n- **Только чат-бот:** Отключает кнопку Mini App; управление через команды `/now`, `/players`, `/search`.",
+      "options": {
+        "auto": "Авто (рекомендуется)",
+        "remote_access": "Zero-Config Remote Access (WebRTC)",
+        "direct_https": "Прямой HTTPS (Reverse Proxy)",
+        "bot_only": "Только чат-бот (без Mini App)"
+      }
+    },
+    "miniapp_url": {
+      "label": "HTTPS-адрес Mini App (необязательно)",
+      "description": "Нужен только при своём домене в режиме **Прямой HTTPS** (например, `https://ma.example.com/telegram/app`). В режимах **Авто** и **Remote Access** оставьте пустым. Не указывайте ссылку HA Ingress."
+    },
+    "mount_path": {
+      "label": "Путь на веб-сервере MA",
+      "description": "Префикс URL на веб-сервере Music Assistant для Mini App, авторизации и проверки доступности."
+    },
+    "enable_widgets": {
+      "label": "HTML-виджеты «Сейчас играет»",
+      "description": "Разрешить отправку и живое обновление интерактивных виджетов Bot API 10.4 в чате."
+    },
+    "enable_party_mode": {
+      "label": "Режим вечеринки (Party Mode)",
+      "description": "Разрешить генерацию гостевых кодов Music Assistant для совместного управления очередью."
+    },
+    "enable_send_audio": {
+      "label": "Отправка треков через sendAudio",
+      "description": "Разрешить отправку треков аудиосообщениями в Telegram для фонового воспроизведения с экрана блокировки."
+    },
+    "poll_timeout": {
+      "label": "Таймаут long-polling (сек.)",
+      "description": "Серверный таймаут ожидания обновлений Telegram getUpdates (5–50 секунд)."
+    }
+  },
+  "setup_flow": {
+    "credentials": {
+      "title": "Шаг 1: Создайте и подключите Telegram-бота",
+      "description": "Выполните следующие шаги:\n\n1. Откройте [@BotFather](https://t.me/BotFather) в Telegram и отправьте команду `/newbot`.\n2. Задайте отображаемое имя и уникальный username с окончанием на `bot` (например, `my_home_ma_bot`).\n3. Скопируйте полученный **Bot Token** и вставьте его в поле ниже.\n4. Оставьте включённой галочку **Привязать мой Telegram в 1 клик**, чтобы не искать свой цифровой ID вручную.\n\n*Настраивать `/newapp` в @BotFather вручную не требуется — Music Assistant сам зарегистрирует кнопку меню и команды.*"
+    },
+    "pairing": {
+      "title": "Шаг 2: Привяжите аккаунт Telegram",
+      "description": "1. Нажмите кнопку ниже, чтобы открыть **{0}** в Telegram (или скопируйте ссылку на телефон).\n2. Нажмите **Start (Запустить)** в чате с ботом для отправки одноразового кода.\n3. Вернитесь сюда — мастер автоматически сохранит ваш ID и перейдёт к последнему шагу.\n\n*Если не успели за 2 минуты, числовой ID можно узнать у [@userinfobot](https://t.me/userinfobot) и ввести вручную на следующем шаге.*"
+    },
+    "connection": {
+      "title": "Шаг 3: Режим подключения и доступ",
+      "description": "**Обнаруженная конфигурация:** `{0}`\n\n- **Нет своего домена / серый IP / Home Assistant OS?** Оставьте **Авто** (при включённом Remote Access в настройках MA) или выберите **Zero-Config Remote Access (WebRTC)** — Mini App подключится через встроенный шифрованный WebRTC-шлюз без проброса портов и SSL.\n- **Есть свой HTTPS-домен (nginx, Cloudflare, Tailscale)?** Подойдёт **Авто** или **Прямой HTTPS**.\n- **Работа без Mini App (или Telegram Desktop на Linux):** команды `/now`, `/players`, `/search`, `/invite` работают в любом режиме прямо в чате."
+    }
+  },
+  "page": {
+    "label": "Telegram Connect"
+  }
+}

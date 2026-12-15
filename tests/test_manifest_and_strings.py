@@ -47,6 +47,22 @@ def test_strings_json_covers_all_config_entries_and_categories() -> None:
     assert config_entries["bot_token"]["description"]
     assert config_entries["pair_via_telegram"]["label"]
     assert config_entries["pair_via_telegram"]["description"]
+    for setup_key in (
+        "setup_token_configured_hint",
+        "setup_pairing_timeout_alert",
+        "setup_remote_access_hint",
+        "setup_docker_ip_alert",
+    ):
+        assert config_entries[setup_key]["label"]
+
+    ru_data = json.loads((PROVIDER_DIR / "translations" / "ru_RU.json").read_text(encoding="utf-8"))
+    assert set(ru_data["config_categories"]) == set(categories)
+    assert set(ru_data["config_entries"]) == set(config_entries)
+    assert set(ru_data["setup_flow"]) == set(setup_flow)
+    for key, val in config_entries.items():
+        assert ru_data["config_entries"][key].get("label"), f"missing ru_RU label for {key!r}"
+        if "options" in val:
+            assert set(ru_data["config_entries"][key].get("options", {})) == set(val["options"])
 
     entries = build_config_entries()
     assert entries
