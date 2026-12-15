@@ -1,8 +1,8 @@
 # `ma-provider-telegram` Architectural Specification (Variant C)
 
-**Status:** Initialized scaffold (`v0.1.0`)  
-**Target Platform:** Music Assistant `2.11+` (`PluginProvider`, `API_SCHEMA_VERSION = 99`) & Telegram Bot API `8.0`–`10.5`  
-**Repository:** `trudenboy/ma-provider-telegram` (`community_catalog: true`)
+- **Status:** Initialized scaffold (`v0.1.0`)
+- **Target Platform:** Music Assistant `2.11+` (`PluginProvider`, `API_SCHEMA_VERSION = 99`) & Telegram Bot API `8.0`–`10.5`
+- **Repository:** `trudenboy/ma-provider-telegram` (`community_catalog: true`)
 
 ---
 
