@@ -89,6 +89,25 @@
     });
   }
 
+  function setVisible(node, visible) {
+    if (!node) return;
+    if (visible) {
+      node.removeAttribute("hidden");
+    } else {
+      node.setAttribute("hidden", "");
+    }
+  }
+
+  function getEffectivePlaybackState(queue, player) {
+    if (player && player.playback_state && player.playback_state !== "unknown") {
+      return player.playback_state;
+    }
+    if (queue && queue.state && queue.state !== "unknown") {
+      return queue.state;
+    }
+    return "idle";
+  }
+
   function haptic(style) {
     const hf = state.tg && state.tg.HapticFeedback;
     if (hf && typeof hf.impactOccurred === "function") {
@@ -141,20 +160,20 @@
       el.miniPlayPause.classList.toggle("is-busy", state.playbackBusy);
     }
     if (state.playbackBusy) {
-      el.iconPlay.hidden = true;
-      el.iconPause.hidden = true;
-      el.iconSpinner.hidden = false;
-      el.miniIconPlay.hidden = true;
-      el.miniIconPause.hidden = true;
-      el.miniSpinner.hidden = false;
+      setVisible(el.iconPlay, false);
+      setVisible(el.iconPause, false);
+      setVisible(el.iconSpinner, true);
+      setVisible(el.miniIconPlay, false);
+      setVisible(el.miniIconPause, false);
+      setVisible(el.miniSpinner, true);
       if (label && el.activePlayerState) {
         el.activePlayerState.textContent = label;
         el.activePlayerState.classList.remove("is-playing");
         el.activePlayerState.classList.add("is-loading");
       }
     } else {
-      el.iconSpinner.hidden = true;
-      el.miniSpinner.hidden = true;
+      setVisible(el.iconSpinner, false);
+      setVisible(el.miniSpinner, false);
       renderPlayerBar();
       renderNowPlaying();
     }
@@ -459,10 +478,11 @@
       renderPlayerBar();
       renderNowPlaying();
       renderPlayerList();
-    } else if (eventName === "queue_updated" && data && data.queue_id) {
+    } else if ((eventName === "queue_updated" || eventName === "queue_added") && data && data.queue_id) {
       state.queues.set(data.queue_id, data);
       const activeQ = getActiveQueue();
       if (activeQ && activeQ.queue_id === data.queue_id) {
+        renderPlayerBar();
         renderNowPlaying();
       }
     } else if (eventName === "queue_items_updated" && data && data.queue_id) {
@@ -639,7 +659,7 @@
       el.activePlayerState.classList.add("is-loading");
       return;
     }
-    const playbackState = player.playback_state || "idle";
+    const playbackState = getEffectivePlaybackState(getActiveQueue(), player);
     el.activePlayerState.textContent = playbackState;
     if (playbackState === "playing") {
       el.activePlayerState.classList.add("is-playing");
@@ -661,7 +681,7 @@
 
     const title = media.name || media.title || "Nothing playing";
     const artist = formatArtists(media) || media.artist || "";
-    const playbackState = (queue && queue.state) || (player && player.playback_state) || "idle";
+    const playbackState = getEffectivePlaybackState(queue, player);
     const isPlaying = playbackState === "playing";
 
     el.miniTitle.textContent = title;
@@ -679,13 +699,17 @@
     }
 
     if (state.playbackBusy) {
-      el.miniIconPlay.hidden = true;
-      el.miniIconPause.hidden = true;
-      el.miniSpinner.hidden = false;
+      setVisible(el.miniIconPlay, false);
+      setVisible(el.miniIconPause, false);
+      setVisible(el.miniSpinner, true);
     } else {
-      el.miniSpinner.hidden = true;
-      el.miniIconPlay.hidden = isPlaying;
-      el.miniIconPause.hidden = !isPlaying;
+      setVisible(el.miniSpinner, false);
+      setVisible(el.miniIconPlay, !isPlaying);
+      setVisible(el.miniIconPause, isPlaying);
+    }
+    if (el.miniPlayPause) {
+      el.miniPlayPause.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+      el.miniPlayPause.classList.toggle("is-playing", isPlaying);
     }
 
     el.miniPlayer.hidden = false;
@@ -716,16 +740,20 @@
       el.artFallback.hidden = false;
     }
 
-    const playbackState = (queue && queue.state) || (player && player.playback_state) || "idle";
+    const playbackState = getEffectivePlaybackState(queue, player);
     const isPlaying = playbackState === "playing";
     if (state.playbackBusy) {
-      el.iconPlay.hidden = true;
-      el.iconPause.hidden = true;
-      el.iconSpinner.hidden = false;
+      setVisible(el.iconPlay, false);
+      setVisible(el.iconPause, false);
+      setVisible(el.iconSpinner, true);
     } else {
-      el.iconSpinner.hidden = true;
-      el.iconPlay.hidden = isPlaying;
-      el.iconPause.hidden = !isPlaying;
+      setVisible(el.iconSpinner, false);
+      setVisible(el.iconPlay, !isPlaying);
+      setVisible(el.iconPause, isPlaying);
+    }
+    if (el.btnPlayPause) {
+      el.btnPlayPause.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+      el.btnPlayPause.classList.toggle("is-playing", isPlaying);
     }
 
     renderMiniPlayer();
@@ -749,8 +777,8 @@
       el.volSlider.value = String(vol);
       el.volLabel.textContent = vol + "%";
     }
-    el.iconVol.hidden = muted;
-    el.iconMuted.hidden = !muted;
+    setVisible(el.iconVol, !muted);
+    setVisible(el.iconMuted, muted);
   }
 
   function updateSeekUI(elapsed, duration) {
@@ -1275,7 +1303,7 @@
       if (state.draggingSeek || !state.authenticated) return;
       const queue = getActiveQueue();
       const player = getActivePlayer();
-      const playbackState = (queue && queue.state) || (player && player.playback_state);
+      const playbackState = getEffectivePlaybackState(queue, player);
       if (playbackState !== "playing") return;
       const duration = getTrackDuration(queue, player);
       if (queue && typeof queue.elapsed_time === "number") {
