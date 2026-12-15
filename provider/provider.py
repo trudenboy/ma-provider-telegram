@@ -54,7 +54,7 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
 
     async def handle_async_init(self) -> None:
         """Validate configuration, verify bot credentials, mount routes, and start polling."""
-        raw_token = self.get_config_value(CONF_BOT_TOKEN)
+        raw_token = self.get_setup_value(CONF_BOT_TOKEN)
         bot_token = raw_token.strip() if isinstance(raw_token, str) else ""
         if not bot_token:
             raise SetupFailedError("Telegram Bot Token is required")

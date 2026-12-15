@@ -11,5 +11,6 @@
   "support_url": "https://github.com/trudenboy/ma-provider-telegram/issues",
   "multi_instance": false,
   "builtin": false,
+  "has_setup_flow": true,
   "icon": "mdi-send"
 }

@@ -101,6 +101,7 @@ def mock_mass(fake_webserver: FakeWebserver) -> MagicMock:
     mass = MagicMock()
     mass.webserver = fake_webserver
     mass.cache = MagicMock()
+    mass.config.get.return_value = {}
     mass.config.get_raw_provider_config_value.return_value = None
     mass.http_session = MagicMock()
     mass.players = MagicMock()
