@@ -35,6 +35,33 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 MINIAPP_INDEX_PATH = Path(__file__).resolve().parent / "miniapp" / "index.html"
+TELEGRAM_WEBAPP_JS_URL = "https://telegram.org/js/telegram-web-app.js"
+FALLBACK_WEBAPP_JS_SHIM = """(function () {
+  if (window.Telegram && window.Telegram.WebApp) return;
+  function postReady() {
+    try {
+      if (window.TelegramWebviewProxy && typeof window.TelegramWebviewProxy.postEvent === "function") {
+        window.TelegramWebviewProxy.postEvent("web_app_ready", "");
+      }
+    } catch (_) {}
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage(JSON.stringify({ eventType: "web_app_ready", eventData: null }), "*");
+      }
+    } catch (_) {}
+  }
+  window.Telegram = window.Telegram || {};
+  window.Telegram.WebApp = {
+    version: "shim",
+    platform: "unknown",
+    initData: "",
+    ready: postReady,
+    expand: function () {},
+    disableVerticalSwipes: function () {},
+  };
+  postReady();
+})();
+"""
 
 
 class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
@@ -47,6 +74,7 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
     _allowed_user_ids: frozenset[int] = frozenset()
     _mount_path: str = DEFAULT_MOUNT_PATH
     _miniapp_html: str = ""
+    _telegram_js: str | None = None
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Return Config entries to configure this provider."""
@@ -91,7 +119,7 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         self._unregister_routes = self.mass.webserver.register_dynamic_route(
             f"{self._mount_path}/*",
             self._handle_http_request,
-            method="GET",
+            method="*",
         )
         self._poll_task = self.mass.create_task(self._run_polling_loop())
         LOGGER.info(
@@ -115,6 +143,7 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
 
         self._bot_client = None
         self._bot_username = None
+        self._telegram_js = None
 
     def _is_user_allowed(self, user_id: int | None) -> bool:
         """Check whether a Telegram user ID is authorized (fail-closed)."""
@@ -123,7 +152,21 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         return user_id in self._allowed_user_ids
 
     async def _handle_http_request(self, request: web.Request) -> web.StreamResponse:
-        """Serve the Mini App shell and health check under the mounted prefix."""
+        """Serve the Mini App shell, WebApp SDK script, and health check."""
+        if request.method not in ("GET", "HEAD"):
+            return web.Response(
+                status=405,
+                text="Method Not Allowed",
+                headers={"Allow": "GET, HEAD"},
+            )
+
+        LOGGER.info(
+            "Telegram HTTP %s %s (ua=%s)",
+            request.method,
+            request.path,
+            request.headers.get("User-Agent", "")[:80],
+        )
+
         rel_path = request.path.removeprefix(self._mount_path).rstrip("/")
         if rel_path == "/health":
             return web.json_response(
@@ -135,9 +178,52 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
                     "allowlist_configured": bool(self._allowed_user_ids),
                 }
             )
+        if rel_path == "/telegram-web-app.js":
+            js_text = await self._get_telegram_webapp_js()
+            return web.Response(
+                text=js_text,
+                content_type="application/javascript",
+                headers={"Cache-Control": "public, max-age=3600"},
+            )
         if rel_path in ("", "/app"):
-            return web.Response(text=self._miniapp_html, content_type="text/html")
+            return web.Response(
+                text=self._miniapp_html,
+                content_type="text/html",
+                headers={"Cache-Control": "no-store"},
+            )
         return web.Response(status=404, text="Not found")
+
+    async def _get_telegram_webapp_js(self) -> str:
+        """Return cached ``telegram-web-app.js`` from Telegram CDN or fallback shim."""
+        if self._telegram_js is not None:
+            return self._telegram_js
+
+        timeout = aiohttp.ClientTimeout(total=10)
+        try:
+            async with self.mass.http_session.get(
+                TELEGRAM_WEBAPP_JS_URL,
+                timeout=timeout,
+            ) as response:
+                if response.status != 200:
+                    LOGGER.warning(
+                        "Failed to fetch telegram-web-app.js (HTTP %s); using fallback shim",
+                        response.status,
+                    )
+                    return FALLBACK_WEBAPP_JS_SHIM
+                script_text = str(await response.text())
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            LOGGER.warning(
+                "Failed to fetch telegram-web-app.js (%s); using fallback shim",
+                err,
+            )
+            return FALLBACK_WEBAPP_JS_SHIM
+
+        if not script_text.strip():
+            LOGGER.warning("Fetched empty telegram-web-app.js; using fallback shim")
+            return FALLBACK_WEBAPP_JS_SHIM
+
+        self._telegram_js = script_text
+        return script_text
 
     async def _run_polling_loop(self) -> None:
         """Run long-polling against Telegram getUpdates until cancelled."""

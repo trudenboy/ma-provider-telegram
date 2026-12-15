@@ -7,7 +7,7 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <title>Music Assistant — Telegram Mini App</title>
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="./telegram-web-app.js" defer></script>
     <style>
       :root {
         color-scheme: light dark;
@@ -134,7 +134,7 @@
           <h1>Music Assistant</h1>
           <span class="badge" id="envBadge">Web Browser</span>
         </div>
-        <p class="muted">
+        <p class="muted" id="diagText">
           Telegram Mini App shell for remote control, Party Mode onboarding, and foreground Sendspin listening.
         </p>
       </section>
@@ -171,9 +171,23 @@
     </main>
 
     <script>
-      (function () {
+      function notifyReadyFallback() {
+        try {
+          if (window.TelegramWebviewProxy && typeof window.TelegramWebviewProxy.postEvent === "function") {
+            window.TelegramWebviewProxy.postEvent("web_app_ready", "");
+          }
+        } catch (_) {}
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage(JSON.stringify({ eventType: "web_app_ready", eventData: null }), "*");
+          }
+        } catch (_) {}
+      }
+
+      document.addEventListener("DOMContentLoaded", function () {
         const tg = window.Telegram && window.Telegram.WebApp;
         const envBadge = document.getElementById("envBadge");
+        const diagText = document.getElementById("diagText");
         const statusText = document.getElementById("statusText");
         const remoteInput = document.getElementById("remoteId");
         const serverInput = document.getElementById("serverUrl");
@@ -183,7 +197,7 @@
         let mode = "webrtc";
 
         if (tg) {
-          tg.ready();
+          if (typeof tg.ready === "function") tg.ready();
           if (typeof tg.expand === "function") tg.expand();
           if (typeof tg.disableVerticalSwipes === "function") tg.disableVerticalSwipes();
           if (typeof tg.requestFullscreen === "function") {
@@ -194,11 +208,17 @@
             }
           }
           envBadge.textContent = "Telegram v" + (tg.version || "WebApp");
+          const initState = tg.initData ? "present (" + tg.initData.length + "B)" : "missing";
+          diagText.textContent =
+            "SDK ready · platform=" + (tg.platform || "unknown") + " · initData=" + initState;
           if (typeof tg.onEvent === "function") {
             tg.onEvent("activated", function () {
               statusText.textContent = "Mini App active — ready to sync MA state.";
             });
           }
+        } else {
+          notifyReadyFallback();
+          diagText.textContent = "SDK not detected — running in plain browser mode.";
         }
 
         tabs.forEach(function (tab) {
@@ -226,7 +246,7 @@
             statusText.textContent = "Saved locally (" + mode + ").";
           }
         });
-      })();
+      });
     </script>
   </body>
 </html>

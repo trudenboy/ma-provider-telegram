@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 from music_assistant_models.errors import SetupFailedError
 
@@ -20,8 +21,6 @@ from provider.constants import (
 from tests.conftest import build_aiohttp_app, make_manifest, make_provider_config
 
 if TYPE_CHECKING:
-    from unittest.mock import MagicMock
-
     from tests.conftest import FakeWebserver
 
 
@@ -110,8 +109,9 @@ async def test_lifecycle_routes_and_fail_closed_updates(
 
         app_resp = await client.get("/telegram/app")
         assert app_resp.status == 200
+        assert app_resp.headers.get("Cache-Control") == "no-store"
         html = await app_resp.text()
-        assert "telegram-web-app.js" in html
+        assert "./telegram-web-app.js" in html
 
         missing_resp = await client.get("/telegram/unknown")
         assert missing_resp.status == 404
@@ -143,3 +143,54 @@ async def test_lifecycle_routes_and_fail_closed_updates(
 
         await provider.unload()
         assert fake_webserver.routes == []
+
+
+async def test_miniapp_sdk_proxy_and_methods(
+    mock_mass: MagicMock,
+    fake_webserver: FakeWebserver,
+    aiohttp_client: Any,
+) -> None:
+    """Provider supports HEAD, rejects non-GET/HEAD, and proxies/shims telegram-web-app.js."""
+    provider = await provider_setup(
+        mock_mass,
+        make_manifest(),
+        make_provider_config({CONF_BOT_TOKEN: "123:ABC", CONF_MOUNT_PATH: "/telegram"}),
+    )
+
+    async def fake_get_updates(**_kwargs: Any) -> list[dict[str, Any]]:
+        await asyncio.sleep(0.05)
+        return []
+
+    with (
+        patch(
+            "provider.provider.TelegramBotClient.get_me",
+            new=AsyncMock(return_value={"username": "ma_bot"}),
+        ),
+        patch("provider.provider.TelegramBotClient.get_updates", side_effect=fake_get_updates),
+    ):
+        await provider.handle_async_init()
+        client = await aiohttp_client(build_aiohttp_app(fake_webserver))
+
+        assert (await client.head("/telegram/app")).status == 200
+        assert (await client.post("/telegram/health")).status == 405
+
+        mock_mass.http_session.get.side_effect = aiohttp.ClientError("cdn unreachable")
+        shim_resp = await client.get("/telegram/telegram-web-app.js")
+        assert shim_resp.status == 200
+        assert "application/javascript" in shim_resp.headers["Content-Type"]
+        assert "web_app_ready" in await shim_resp.text()
+
+        cdn_resp = MagicMock()
+        cdn_resp.status = 200
+        cdn_resp.text = AsyncMock(return_value="window.Telegram={WebApp:{version:'9.0'}};")
+        cdn_ctx = MagicMock()
+        cdn_ctx.__aenter__ = AsyncMock(return_value=cdn_resp)
+        cdn_ctx.__aexit__ = AsyncMock(return_value=False)
+        mock_mass.http_session.get.side_effect = None
+        mock_mass.http_session.get.return_value = cdn_ctx
+
+        sdk_resp = await client.get("/telegram/telegram-web-app.js")
+        assert sdk_resp.status == 200
+        assert "9.0" in await sdk_resp.text()
+
+        await provider.unload()
