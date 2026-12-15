@@ -5,7 +5,6 @@
   "description": "Control Music Assistant from Telegram with a bot, live Now Playing HTML Widgets, Party Mode, and a Mini App player.",
   "codeowners": ["@trudenboy"],
   "stage": "experimental",
-  "tier": "community",
   "requirements": [],
   "documentation": "https://trudenboy.github.io/ma-provider-telegram/",
   "support_url": "https://github.com/trudenboy/ma-provider-telegram/issues",
