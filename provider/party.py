@@ -205,9 +205,7 @@ class PartyAccess:
         """Allow scoped Telegram Party guests to move an upcoming queue item to play next."""
         await self._ensure_active()
         target_queue_id = await self._resolve_target_queue_id(queue_id)
-        result = self._mass.player_queues.move_item(target_queue_id, queue_item_id, pos_shift=0)
-        if inspect.isawaitable(result):
-            await result
+        self._mass.player_queues.move_item(target_queue_id, queue_item_id, pos_shift=0)
         return {
             "success": True,
             "queue_id": target_queue_id,

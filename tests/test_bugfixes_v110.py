@@ -16,6 +16,7 @@ from music_assistant_models.auth import Scope, UserRole
 from music_assistant_models.enums import EventType, MediaType, PlaybackState, QueueOption
 from music_assistant_models.errors import InvalidDataError
 
+from provider import constants as provider_constants
 from provider import setup as provider_setup
 from provider.bot_api import TelegramAPIError, TelegramBotClient
 from provider.chat import NOW_PLAYING_WIDGET_HTML
@@ -33,6 +34,8 @@ from provider.constants import (
 from provider.party import PartyAccess
 
 from .conftest import make_manifest, make_provider_config
+
+PROVIDER_DIR = Path(provider_constants.__file__).resolve().parent
 
 
 @pytest.mark.asyncio
@@ -230,30 +233,39 @@ async def test_scoped_telegram_party_api_commands(mock_mass: MagicMock) -> None:
                 ("telegram/party/add_to_queue", Scope.QUEUES_READ),
                 ("telegram/party/boost_queue_item", Scope.QUEUES_READ),
             ]
-            provider.party.get_status = AsyncMock(return_value={"active": True, "code": "P123"})  # type: ignore[method-assign]
+            with patch.object(
+                provider.party,
+                "get_status",
+                new=AsyncMock(return_value={"active": True, "code": "P123"}),
+            ):
+                res_add = await provider.party.add_to_queue("q1", "track://1", boost=False)
+                assert res_add == {"success": True, "queue_id": "q1", "boost": False}
+                mock_mass.player_queues.play_media.assert_awaited_once_with(
+                    queue_id="q1", media="track://1", option=QueueOption.ADD
+                )
 
-            res_add = await provider.party.add_to_queue("q1", "track://1", boost=False)
-            assert res_add == {"success": True, "queue_id": "q1", "boost": False}
-            mock_mass.player_queues.play_media.assert_awaited_once_with(
-                queue_id="q1", media="track://1", option=QueueOption.ADD
-            )
+                mock_mass.player_queues.play_media.reset_mock()
+                res_boost_add = await provider.party.add_to_queue("q1", "track://2", boost=True)
+                assert res_boost_add == {"success": True, "queue_id": "q1", "boost": True}
+                mock_mass.player_queues.play_media.assert_awaited_once_with(
+                    queue_id="q1", media="track://2", option=QueueOption.NEXT
+                )
 
-            mock_mass.player_queues.play_media.reset_mock()
-            res_boost_add = await provider.party.add_to_queue("q1", "track://2", boost=True)
-            assert res_boost_add == {"success": True, "queue_id": "q1", "boost": True}
-            mock_mass.player_queues.play_media.assert_awaited_once_with(
-                queue_id="q1", media="track://2", option=QueueOption.NEXT
-            )
+                with pytest.raises(InvalidDataError, match="Only tracks and radio"):
+                    await provider.party.add_to_queue("q1", "album://1", boost=False)
 
-            with pytest.raises(InvalidDataError, match="Only tracks and radio"):
-                await provider.party.add_to_queue("q1", "album://1", boost=False)
+                res_boost = await provider.party.boost_queue_item("q1", "qi_9")
+                assert res_boost == {"success": True, "queue_id": "q1", "queue_item_id": "qi_9"}
+                mock_mass.player_queues.move_item.assert_called_once_with("q1", "qi_9", pos_shift=0)
 
-            res_boost = await provider.party.boost_queue_item("q1", "qi_9")
-            assert res_boost == {"success": True, "queue_id": "q1", "queue_item_id": "qi_9"}
-            mock_mass.player_queues.move_item.assert_called_once_with("q1", "qi_9", pos_shift=0)
-
-            provider.party.get_status = AsyncMock(return_value={"active": False, "code": ""})  # type: ignore[method-assign]
-            with pytest.raises(InvalidDataError):
+            with (
+                patch.object(
+                    provider.party,
+                    "get_status",
+                    new=AsyncMock(return_value={"active": False, "code": ""}),
+                ),
+                pytest.raises(InvalidDataError),
+            ):
                 await provider.party.add_to_queue("q1", "track://3")
         finally:
             await provider.unload()
@@ -264,7 +276,7 @@ async def test_scoped_telegram_party_api_commands(mock_mass: MagicMock) -> None:
 @pytest.mark.asyncio
 async def test_connect_page_requires_admin_scope_and_blocks_guest_users() -> None:
     """``manifest.json`` requires ``config.providers.write`` and Connect rejects non-admin roles."""
-    manifest = json.loads(Path("provider/manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads((PROVIDER_DIR / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["page"]["scope"] == "config.providers.write"
 
     fake_provider = MagicMock()
@@ -387,7 +399,7 @@ async def test_widgets_disabled_by_default_in_advanced_and_marked_experimental(
     assert widget_entry.advanced is True
     assert widget_entry.category == "advanced"
 
-    provider_dir = Path("provider")
+    provider_dir = PROVIDER_DIR
     en_entry = json.loads((provider_dir / "strings.json").read_text(encoding="utf-8"))[
         "config_entries"
     ][CONF_ENABLE_WIDGETS]
