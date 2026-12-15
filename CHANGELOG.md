@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-16
+
+### Added
+- Device-specific Mini App Sendspin player naming (`Telegram · <Name> (<Platform> · #<id>)`), persistent custom device renaming in the Player Picker, and a **This device** badge pinning the active client to the top.
+- Queue transfer between Music Assistant players in both the Telegram bot (`/transfer`, plus inline `⇄` transfer controls on `/now` and `/widget`) and the Mini App (**Transfer** button on the Queue tab and `⇄` action buttons in the Player Picker).
+- Native Party Mode guest experience inside the Telegram Mini App with live **Party Mode** banner, remaining Add / Boost / Skip rate-limit token counts, track request/boost/skip actions, **Guest** and **Boosted** queue badges, and Sendspin listen-in synchronization.
+
+### Changed
+- Integrated Telegram Party Mode with Music Assistant's built-in `party` plugin to reuse its active guest join code when enabled (falling back cleanly to the dedicated Telegram guest account), and added **Open Web Party Mode** links across bot `/party` replies, guest welcome messages, and the **Telegram Connect** page.
+- Moved `CONF_ENABLE_WIDGETS` (`/widget`) under **Advanced** settings, disabled it by default, and marked it experimental (using an auto-updating live chat card fallback when Telegram rejects Bot API 10.4 `sendWidget`).
+- Converted Mini App scripts into native ES modules loaded via a shared asset manifest, separated `Direct` WebSocket and `WebRTC` transport/storage handling from UI code, and simplified in-app Sendspin audio playback to reliable solo foreground playout.
+- Consolidated Telegram chat commands, inline pickers, queue transfer actions, and live Now Playing widgets under a single per-chat session handler, and restricted the **Telegram Connect** admin page to users with provider-configuration permissions.
+
+### Fixed
+- Updated Bot API 10.4 `/widget` requests (`sendWidget` and `editMessageWidgetData`) and inline widget script handlers to use top-level `html`, `allow_queries`, and `chat_data` fields so `/widget` renders and updates cleanly on supporting clients.
+- Prevented Party Mode guest sessions from overwriting saved Mini App credentials and automatically re-authenticated stale tokens with Telegram `initData` instead of prompting allowed users for a password or Party ID.
+- Derived Direct HTTPS Web Party links from the configured Direct HTTPS server origin instead of `app.music-assistant.io` when Music Assistant Remote Access is also active.
+- Fixed Direct WebSocket re-login after expired credentials, prevented unwanted reconnect loops during manual login or missing `Remote ID`, kept access tokens out of `localStorage` when Telegram `SecureStorage` is active, and normalized `/telegram`, `/telegram/`, and `/telegram/app/` HTTP routing.
+- Switched `/players` and `/transfer` buttons to compact indexed callbacks so long player IDs fit Telegram's 64-byte limit, kept live Now Playing widgets synchronized when switching or transferring players, and enforced track/radio-only targets on Telegram Party guest add/boost requests.
+- Flushed active Web Audio buffers cleanly on Sendspin `stream/clear` and `stream/end`, reported background unavailability to Music Assistant, emitted `client/goodbye` on stop, and unlocked `AudioContext` synchronously when tapping **Listen Here**.
+- Blocked selecting or transferring queues to offline/disabled players (including disconnected Mini App Sendspin players) across the Mini App and Telegram bot, and visually marked offline players with an **Offline** badge and dimmed row state.
+
 ## [1.0.0] - 2026-12-15
 
 ### Added
