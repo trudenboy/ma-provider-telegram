@@ -56,6 +56,7 @@ def _configure_party_auth(mock_mass: MagicMock, *, active_code: str | None = "PA
     )
     auth.revoke_join_codes = AsyncMock(return_value=1)
     auth.revoke_tokens_for_user = AsyncMock(return_value=2)
+    auth.unlink_provider = AsyncMock(return_value=True)
     auth.exchange_join_code = AsyncMock(
         side_effect=lambda code: (
             {
