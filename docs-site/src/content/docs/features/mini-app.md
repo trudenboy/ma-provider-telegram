@@ -1,28 +1,41 @@
 ---
-title: Mini App Player & Remote
-description: Dual-transport Telegram Mini App architecture, storage, and WebView audio constraints
+title: Mini App Remote
+description: Dual-transport Telegram Mini App UI, WebRTC Remote Access vs Direct HTTPS, initData HMAC authentication, and WebView behavior.
 ---
 
-## Overview
+The Telegram Mini App provides a mobile-first Music Assistant remote inside Telegram (`provider/miniapp/{index.html,app.css,app.js,webrtc.js}`).
 
-The Telegram Mini App provides a mobile-first Music Assistant remote control (`Now Playing`, `Queue`, `Search` & `Recently Played`, `Player Picker`, and persistent mini-player bar) inside Telegram (Bot API 8.0–10.5).
+## Interface Overview
 
-## Dual Transport
+- **Player Picker:** Select any Music Assistant speaker or sync group.
+- **Now Playing:** Album artwork, track/artist metadata, play/pause toggle, previous/next skip, seek bar, volume slider, and tactile press/loading feedback.
+- **Queue:** Inspect upcoming tracks and jump or manage playback.
+- **Search & Recently Played:** Search your Music Assistant library and trigger tracks immediately.
+- **Persistent Mini-Player Bar:** Quick transport controls visible across tabs.
 
-| Mode | When to use | Channels / Endpoints |
+## Dual Transport Architecture
+
+| Transport | Used When | How Requests & Artwork Flow |
 | --- | --- | --- |
-| **WebRTC Remote Access** | Home MA behind NAT, Docker LAN, or HAOS without HTTPS reverse proxy | Hosted on GitHub Pages (`#rid=MA-XXXX-XXXX`), signaling via `wss://signaling.music-assistant.io/ws` → DataChannels `ma-api` (JSON-RPC) + `http_proxy` (artwork & `X-Telegram-Init-Data` auth) |
-| **Direct HTTPS / WSS** | Reverse proxy, Cloudflare Tunnel, or Tailscale Funnel | Served directly from `/telegram/app` with `wss://<host>/ws`, `POST /telegram/auth`, and `/imageproxy/...` |
+| **WebRTC Remote Access** (`webrtc.js`) | Mode is `remote_access`, or `auto` with active MA Remote Access (`#rid=MA-XXXX-XXXX`) | Static app opens from `https://trudenboy.github.io/ma-provider-telegram/app/#rid=...&mount=/telegram`. Signaling goes through `wss://signaling.music-assistant.io/ws`; JSON-RPC API commands use the `ma-api` DataChannel (with `__chunk__` base64 framing), and auth/artwork requests use the binary `http_proxy` DataChannel (with `apiChannel` hex fallback). |
+| **Direct HTTPS / WSS** | Mode is `direct_https`, or `auto` with External URL / custom HTTPS URL | Served directly from your MA webserver at `<mount_path>/app`, using `wss://<host>/ws`, `POST <mount_path>/auth`, and `/imageproxy/...` for artwork. |
 
-## Telegram Mini Apps Platform Integration
+## Authentication & Security
 
-- **Fullscreen & Safe Areas (Bot API 8.0):** Uses `requestFullscreen()`, `disableVerticalSwipes()`, `safeAreaInset`, and `contentSafeAreaInset` so sliders and scrolling queues never accidentally collapse the Mini App sheet.
-- **Lifecycle Sync:** Listens to `activated` events to reconnect sockets/WebRTC channels and resynchronize queue progress when returning from the Mini App Bar.
-- **Credential Storage (Bot API 9.0):** Stores MA JWT tokens and `Remote ID` in `Telegram.WebApp.SecureStorage` (with `localStorage` fallback).
-- **Verification & Cache Busting:** Mini App `initData` is signed with HMAC-SHA256 using `WebAppData` + bot token and validated server-side via `validate_webapp_init_data()`, and CSS/JS assets use SHA-256 `?v=<hash>` URLs so reverse proxies and WebViews never load stale bundles.
+1. Telegram passes signed `Telegram.WebApp.initData` to the Mini App.
+2. The Mini App sends `initData` in the **`X-Telegram-Init-Data`** HTTP header to `POST <mount_path>/auth` (avoiding empty HTTP body limitations inside MA's `WebRTCGateway._handle_http_proxy_request`).
+3. `provider/auth_bridge.py` verifies the HMAC-SHA256 signature using `"WebAppData"` and your `bot_token`, checks `auth_date` freshness, enforces `allowed_user_ids` (fail-closed), revokes older tokens for that Telegram user, and mints a short-lived Music Assistant JWT (`ma-tg-<user_id>`).
+4. The Mini App caches the JWT and `Remote ID` in `Telegram.WebApp.SecureStorage` (Bot API 9.0) with `localStorage` fallback. When opened in a standard browser outside Telegram, users can fall back to MA `/auth/login`.
 
-## Audio Playback Limitations in WebView
+## Telegram Platform Details & Caching
 
-- **Remote control for MA speakers:** Works reliably regardless of phone screen state.
-- **In-app Sendspin playback:** Intended for foreground Mini App listening. Both iOS `WKWebView` and Android WebView throttle or suspend `AudioContext` and WebRTC data channels when Telegram moves to the background or the screen locks, and Telegram WebView does not bridge `navigator.mediaSession` to OS lock-screen controls.
-- **Background mobile fallback:** Use the bot's optional native `sendAudio` mode when you need lock-screen playback on the phone itself.
+- **Fullscreen & Safe Areas (Bot API 8.0+):** Calls `requestFullscreen()`, `disableVerticalSwipes()`, and respects `safeAreaInset` / `contentSafeAreaInset` so sliders do not collapse the sheet.
+- **Lifecycle Resync:** Subscribes to Telegram `activated` events to reconnect WebSocket/WebRTC transport and refresh state after switching chats.
+- **Asset Cache Busting:** Both the MA webserver (`provider/provider.py`) and the GitHub Pages build (`docs-site/scripts/copy-miniapp.mjs`) inject SHA-256 `?v=<10-hex>` query hashes into `app.css`, `webrtc.js`, and `app.js` references so proxies and WebViews always load the latest bundle.
+- **Self-Hosted SDK Proxy:** In Direct HTTPS mode, `<mount_path>/telegram-web-app.js` proxies and caches `https://telegram.org/js/telegram-web-app.js` with an offline shim fallback if Telegram's CDN is unreachable.
+
+## WebView & Client Constraints
+
+- **Remote control for MA speakers:** Works reliably regardless of whether your phone screen is on or locked — audio plays on your MA speakers.
+- **Telegram Desktop on Linux:** Some Linux desktop Telegram builds render WebViews inside embedded browsers that stall on certain TLS/proxy configurations. If the Mini App shows a blank loading indicator on desktop Linux, use mobile Telegram, open the URL in a desktop browser, or control playback directly with [Bot & Chat Controls](/ma-provider-telegram/features/bot-commands/).
+- **In-app mobile audio:** Both iOS `WKWebView` and Android WebView throttle background WebRTC/WebSocket connections and `AudioContext` when Telegram is backgrounded. Local phone playback is therefore reserved for future milestones on [Roadmap](/ma-provider-telegram/features/roadmap/).

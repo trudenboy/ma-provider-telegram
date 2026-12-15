@@ -13,6 +13,8 @@
 **Related providers:** [Web Kiosk](https://github.com/trudenboy/ma-provider-web-kiosk) · [FastMCP Server](https://github.com/trudenboy/ma-provider-mcp)
 <!-- <<< ma-provider-tools sync (readme header) <<< -->
 
+> **Documentation:** [English](https://trudenboy.github.io/ma-provider-telegram/) · [Русский](https://trudenboy.github.io/ma-provider-telegram/ru/)
+
 **Telegram** plugin provider for [Music Assistant](https://github.com/music-assistant/server) (2.11+): control Music Assistant from Telegram via a long-polling bot, interactive chat controls, and a Mini App remote (Direct HTTPS or MA Remote Access WebRTC), with 1-click pairing and a built-in **Telegram Connect** page.
 
 ## Features

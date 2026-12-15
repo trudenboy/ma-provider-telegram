@@ -1,36 +1,52 @@
 ---
-title: Configuration
-description: How to set up the Telegram plugin provider and Mini App in Music Assistant
+title: Configuration & Modes
+description: Connection modes, Home Assistant Ingress behavior, complete provider settings reference, and external service disclosures.
 ---
 
-## Prerequisites
+## Connection Modes
 
-1. Create a Telegram bot via [@BotFather](https://t.me/BotFather) (`/newbot`) and copy its **Bot Token**.
-2. Choose how the Mini App will connect to Music Assistant (the setup wizard detects this automatically in `Auto` mode):
-   - **Zero-Config Remote Access (recommended behind NAT / Home Assistant OS):** Enable Remote Access in Music Assistant 2.11+ (**Settings → Remote Access**). The Mini App opens from `https://trudenboy.github.io/ma-provider-telegram/app/#rid=MA-XXXX-XXXX` over MA's built-in WebRTC gateway — no domain, SSL certificate, or port forwarding required.
-   - **Direct HTTPS (Reverse Proxy / Cloudflare Tunnel / Tailscale Funnel):** Set **External URL** in Music Assistant or specify a custom **Mini App HTTPS URL**.
+The **Connection mode** setting (`connection_mode`, default `auto`) controls how Telegram launches the Mini App remote:
 
-> [!NOTE]
-> **Home Assistant OS / HA Ingress:** Telegram WebView cannot open Home Assistant Ingress URLs directly because they require Home Assistant session cookies. Leave **Connection mode** on `Auto` (or select `Zero-Config Remote Access`) so Music Assistant automatically routes the Mini App through WebRTC instead of Ingress.
+1. **Auto (`auto`)** — evaluates available transports in order:
+   1. Valid explicit **Mini App HTTPS URL** or valid Music Assistant **External URL** (`https://...`, excluding Home Assistant Ingress) → uses **Direct HTTPS**.
+   2. Otherwise, if MA 2.11 **Remote Access** is connected and has a `Remote ID` (`MA-XXXX-XXXX`) → uses **Zero-Config Remote Access**.
+   3. Otherwise → falls back cleanly to **Bot Only** mode without failing startup.
+2. **Zero-Config Remote Access (`remote_access`)** — points the Telegram Menu Button and `/start` button to `https://trudenboy.github.io/ma-provider-telegram/app/#rid=<Remote ID>&mount=<mount_path>`. Ideal behind CGNAT, Docker LANs, or Home Assistant OS without exposing HTTPS ports.
+3. **Direct HTTPS (`direct_https`)** — points to your explicit **Mini App HTTPS URL** or `<External URL><mount_path>/app`. Best when you already run Nginx, Caddy, Traefik, Cloudflare Tunnel, or Tailscale Funnel.
+4. **Bot Only (`bot_only`)** — disables the Mini App Menu Button and runs chat commands and inline keyboards only.
 
-## 1-Click Setup Flow & User Invites
-
-1. Add **Telegram** in **Music Assistant → Settings → Plugin Providers** and paste your **Bot Token**.
-2. Keep **Pair my Telegram account in 1 click** enabled, open the generated `https://t.me/<bot>?start=pair_...` link, and press **Start** — Music Assistant automatically captures your numeric Telegram User ID without needing `@userinfobot`.
-3. Confirm the auto-detected **Connection mode** and allowlist.
-4. On startup, the plugin automatically calls `setMyCommands` and `setChatMenuButton` so the blue Mini App launch button appears directly inside your Telegram chat without manual `@BotFather` `/newapp` setup.
-5. Open **Telegram Connect** from Music Assistant's sidebar (**Settings / Providers → Telegram Connect**) anytime to run self-diagnostics (including LAN `publish_ip` checks) or generate single-use 10-minute invite links for family members.
+:::caution
+**Home Assistant OS / HA Ingress:** Telegram WebView cannot open Home Assistant Ingress URLs (`/api/hassio_ingress/...`) because they require Home Assistant authentication cookies. `is_direct_https_url()` automatically rejects Ingress paths — leave **Connection mode** on `Auto` or choose `Zero-Config Remote Access`, or expose Music Assistant over a direct HTTPS URL.
+:::
 
 ## Provider Settings
 
-| Setting | Category | Default | Description |
+The table below matches `provider/config.py` and the guided setup flow (`provider/setup_flow.py`):
+
+| Setting (`key`) | Category | Default | Description |
 | --- | --- | --- | --- |
-| **Bot Token** | Bot | — | Secret token from `@BotFather` (`SECURE_STRING`, stored in `setup_data`). |
-| **Allowed Telegram user IDs** | Bot | `""` | Comma- or whitespace-separated list of numeric Telegram user IDs. **Fail-closed:** if empty, all bot updates are ignored. |
-| **Long-polling timeout (s)** | Bot (Advanced) | `30` | Timeout in seconds for Telegram `getUpdates` long polling (`5`–`50`). |
-| **Connection mode** | Mini App | `auto` | `auto`, `remote_access` (WebRTC), `direct_https`, or `bot_only`. |
-| **Mini App HTTPS URL (optional)** | Mini App | `""` | Optional custom HTTPS URL pointing to `/telegram/app`. Leave blank in `Auto` or `Remote Access` modes. |
-| **Webserver mount path** | Mini App (Advanced) | `/telegram` | Path prefix mounted on Music Assistant's webserver (`/telegram/...`). |
-| **Enable Now Playing HTML Widgets** | Features | `true` | Send and update interactive Bot API 10.4 HTML Widgets in chat. |
-| **Enable Party Mode** | Features | `false` | Allow issuing short-lived MA guest `join_codes` for group/party sessions. |
-| **Enable sendAudio fallback** | Features | `false` | Allow sending requested tracks as native Telegram audio messages for background/lock-screen listening. |
+| **Bot Token** (`bot_token`) | Setup data | — | Secret HTTP API token from [@BotFather](https://t.me/BotFather), stored encrypted in MA `setup_data`. |
+| **Allowed Telegram user IDs** (`allowed_user_ids`) | Bot | `""` | Comma- or whitespace-separated numeric Telegram user IDs. **Fail-closed:** empty denies everyone. |
+| **Long-polling timeout (s)** (`poll_timeout`) | Bot (Advanced) | `30` | Timeout in seconds (`5`–`50`) for Telegram `getUpdates` long polling. |
+| **Connection mode** (`connection_mode`) | Mini App | `auto` | One of `auto`, `remote_access`, `direct_https`, or `bot_only`. |
+| **Mini App HTTPS URL (optional)** (`miniapp_url`) | Mini App | `""` | Custom `https://...` URL pointing to `/telegram/app` (must not be a Home Assistant Ingress path). Leave empty for `Auto` or `Remote Access`. |
+| **Webserver mount path** (`mount_path`) | Mini App (Advanced) | `/telegram` | Route prefix registered on Music Assistant's internal webserver (`/telegram/app`, `/telegram/auth`, `/telegram/health`, etc.). |
+| **Enable Now Playing HTML Widgets** (`enable_widgets`) | Features (Preview) | `true` | Preview toggle stored in config for upcoming Bot API 10.4 chat widgets (see [Roadmap](/ma-provider-telegram/features/roadmap/)). |
+| **Enable Party Mode** (`enable_party_mode`) | Features (Preview) | `false` | Preview toggle reserved for upcoming MA `join_codes` Party Mode workflows. |
+| **Enable sendAudio fallback** (`enable_send_audio`) | Features (Preview) | `false` | Preview toggle reserved for upcoming background audio message delivery. |
+
+## Startup Menu & Command Sync
+
+When the provider initializes (and whenever you click **Sync Bot Menu & Commands** in [Telegram Connect](/ma-provider-telegram/features/telegram-connect/)), it calls:
+
+- `setMyCommands` with `/start`, `/now`, `/players`, `/search`, `/invite`, `/status`.
+- `setChatMenuButton` with a `web_app` launch button when a valid HTTPS or Remote Access Mini App URL is resolved, or `default` in `Bot Only` mode.
+
+## Network & External Services
+
+This provider never sends user data to third-party analytics or external backends. It contacts only:
+
+- **`https://api.telegram.org`** — Telegram Bot API for long polling (`getUpdates`), messages, inline keyboards, commands, and Menu Button updates.
+- **`https://telegram.org/js/telegram-web-app.js`** — official Telegram WebApp JS SDK, optionally cached in memory on `/telegram/telegram-web-app.js` and served only to the Mini App browser (never executed server-side).
+- **`https://trudenboy.github.io/ma-provider-telegram/app/`** — optional static Mini App frontend used in **Zero-Config Remote Access** mode; the `#rid=<Remote ID>` hash fragment remains client-side in the browser and is never transmitted to GitHub Pages.
+- **`wss://signaling.music-assistant.io/ws`** — official Music Assistant Remote Access WebRTC signaling server, contacted by the Mini App browser during WebRTC peer negotiation.

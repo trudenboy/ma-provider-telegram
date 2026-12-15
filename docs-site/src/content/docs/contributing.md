@@ -1,63 +1,42 @@
 ---
 title: Contributing
+description: How to report bugs, propose features, and open pull requests for Telegram for Music Assistant.
 ---
 
-# Contributing
-
-Thank you for your interest in contributing to **Telegram**!
+Thank you for helping improve **Telegram for Music Assistant**!
 
 ## Code of Conduct
 
-Be respectful, inclusive, and professional. We follow the standard open source code of conduct.
+Be respectful, constructive, and inclusive. We follow standard open-source community norms.
 
-## Reporting Bugs
+## Reporting Bugs & Suggesting Features
 
-Open a GitHub Issue with:
-- Detailed description of the problem
-- Steps to reproduce
-- Expected vs actual behavior
-- Environment details (MA version, provider version)
-- Logs from the MA server
+Open an issue in [trudenboy/ma-provider-telegram/issues](https://github.com/trudenboy/ma-provider-telegram/issues):
 
-## Suggesting Features
-
-Open a GitHub Issue explaining:
-- The use case and problem it solves
-- Your proposed solution
-- Alternative approaches you considered
-- Whether you are willing to implement it
+- **Bugs:** include clear reproduction steps, expected vs. actual behavior, Music Assistant version, provider version, and relevant MA logs (remember to redact your `bot_token` and user IDs if private).
+- **Features:** describe the use case, proposed UX/API approach, and whether it targets the bot, Mini App, or **Telegram Connect**.
 
 ## Pull Requests
 
-1. Fork and clone the repository
-2. Create a feature branch: `git checkout -b feature/your-feature-name`
-3. Make your changes following the [coding standards](development.md#code-quality)
-4. Write or update tests (see [Development → Running Tests](development.md#running-tests))
-5. Ensure CI passes: `pre-commit run --all-files`
-6. Update documentation if your change affects behavior or configuration
-7. Push to your fork and open a PR against `dev`
+1. Fork and clone the repository.
+2. Create a branch from **`dev`**: `git checkout -b feature/my-change`
+3. Follow Music Assistant's async/OOP conventions (`ruff`, strict `mypy`, public methods before `_private` methods in classes, `MA001`–`MA006` rules).
+4. Add or update unit tests under `tests/`.
+5. Run all local checks (see [Testing & CI](/ma-provider-telegram/testing/)).
+6. Update bilingual documentation in `docs-site/src/content/docs/` (both English root and `ru/`) when user-facing behavior or settings change.
+7. Open a Pull Request targeting `dev`.
 
-PR description should include:
-- What changed and why
-- How to test it (manual steps or test names)
-- Any gotchas or follow-up work
-
-**This repository is the source of truth.** The provider lives here only and is
-distributed through the
-[Music Assistant community catalog](https://github.com/music-assistant/community-catalog);
-it is no longer inlined into
-[`music-assistant/server`](https://github.com/music-assistant/server). Open issues
-and pull requests in this repository against `dev`, not upstream.
-Maintainers release from this repository, and the catalog registry picks up each
-GitHub release automatically for the channels it supports.
+:::note
+**Source of Truth:** This repository is the sole source of truth for the provider and is distributed through the [Music Assistant Community Catalog](https://github.com/music-assistant/community-catalog). Do not open provider issues or PRs against `music-assistant/server`.
+:::
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the Apache 2.0 License.
+This project is licensed under the **MIT License** (see [`LICENSE`](https://github.com/trudenboy/ma-provider-telegram/blob/dev/LICENSE)). By contributing, you agree that your contributions will be licensed under the same MIT License.
 
 ## Further Reading
 
-- [Testing Guide](testing.md) — running tests locally, CI pipeline, coverage
-- [Incident Management](incident-management.md) — labels, issue automation, Copilot triage
-- [Docker Dev Environment](dev-docker.md) — run MA + provider locally without dependencies
-- [Development](development.md) — dev setup, tooling, code quality standards
+- [Dev Environment](/ma-provider-telegram/development/)
+- [Local Docker](/ma-provider-telegram/dev-docker/)
+- [Testing & CI](/ma-provider-telegram/testing/)
+- [Incident Management](/ma-provider-telegram/incident-management/)
