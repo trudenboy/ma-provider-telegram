@@ -1,0 +1,50 @@
+{
+  "config_categories": {
+    "bot": {
+      "label": "Telegram Bot",
+      "description": "Credentials, allowlist access control, and long-polling settings."
+    },
+    "miniapp": {
+      "label": "Mini App",
+      "description": "Telegram Mini App origin URL and webserver mount settings."
+    },
+    "features": {
+      "label": "Bot & Player Features",
+      "description": "Enable live chat HTML Widgets, Party Mode join codes, and native sendAudio fallback."
+    }
+  },
+  "config_entries": {
+    "bot_token": {
+      "label": "Bot Token",
+      "description": "Secret Telegram bot token issued by @BotFather."
+    },
+    "allowed_user_ids": {
+      "label": "Allowed Telegram user IDs",
+      "description": "Comma- or space-separated numeric Telegram user IDs allowed to interact with the bot. Leave empty to deny all users (fail-closed)."
+    },
+    "miniapp_url": {
+      "label": "Mini App HTTPS URL",
+      "description": "Fixed HTTPS origin registered in @BotFather for the Mini App (required by Telegram Bot API 10.2+)."
+    },
+    "mount_path": {
+      "label": "Webserver mount path",
+      "description": "Path prefix on Music Assistant's webserver where the Mini App shell and health endpoint are served."
+    },
+    "enable_widgets": {
+      "label": "Enable Now Playing HTML Widgets",
+      "description": "Allow sending and updating interactive Bot API 10.4 Now Playing HTML Widgets in chat."
+    },
+    "enable_party_mode": {
+      "label": "Enable Party Mode",
+      "description": "Allow generating short-lived Music Assistant guest join codes for group and party sessions."
+    },
+    "enable_send_audio": {
+      "label": "Enable native sendAudio fallback",
+      "description": "Allow sending requested tracks as native Telegram audio messages for lock-screen mobile playback."
+    },
+    "poll_timeout": {
+      "label": "Long-polling timeout (seconds)",
+      "description": "Server-side timeout in seconds for Telegram getUpdates long-polling requests (5-50)."
+    }
+  }
+}

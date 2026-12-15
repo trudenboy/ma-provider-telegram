@@ -1,0 +1,101 @@
+"""Configuration entries for the Telegram plugin provider."""
+
+from __future__ import annotations
+
+from music_assistant_models.config_entries import ConfigEntry
+from music_assistant_models.enums import ConfigEntryType
+
+from .constants import (
+    CONF_ALLOWED_USER_IDS,
+    CONF_BOT_TOKEN,
+    CONF_ENABLE_PARTY_MODE,
+    CONF_ENABLE_SEND_AUDIO,
+    CONF_ENABLE_WIDGETS,
+    CONF_MINIAPP_URL,
+    CONF_MOUNT_PATH,
+    CONF_POLL_TIMEOUT,
+    DEFAULT_MOUNT_PATH,
+    DEFAULT_POLL_TIMEOUT,
+    MAX_POLL_TIMEOUT,
+    MIN_POLL_TIMEOUT,
+)
+
+
+def build_config_entries() -> tuple[ConfigEntry, ...]:
+    """Return de-literalized configuration entries for the Telegram provider."""
+    return (
+        ConfigEntry(
+            key=CONF_BOT_TOKEN,
+            type=ConfigEntryType.SECURE_STRING,
+            label=None,
+            description=None,
+            required=True,
+            category="bot",
+        ),
+        ConfigEntry(
+            key=CONF_ALLOWED_USER_IDS,
+            type=ConfigEntryType.STRING,
+            label=None,
+            description=None,
+            default_value="",
+            required=False,
+            category="bot",
+        ),
+        ConfigEntry(
+            key=CONF_MINIAPP_URL,
+            type=ConfigEntryType.STRING,
+            label=None,
+            description=None,
+            default_value="",
+            required=False,
+            category="miniapp",
+        ),
+        ConfigEntry(
+            key=CONF_MOUNT_PATH,
+            type=ConfigEntryType.STRING,
+            label=None,
+            description=None,
+            default_value=DEFAULT_MOUNT_PATH,
+            required=False,
+            advanced=True,
+            category="miniapp",
+        ),
+        ConfigEntry(
+            key=CONF_ENABLE_WIDGETS,
+            type=ConfigEntryType.BOOLEAN,
+            label=None,
+            description=None,
+            default_value=True,
+            required=False,
+            category="features",
+        ),
+        ConfigEntry(
+            key=CONF_ENABLE_PARTY_MODE,
+            type=ConfigEntryType.BOOLEAN,
+            label=None,
+            description=None,
+            default_value=False,
+            required=False,
+            category="features",
+        ),
+        ConfigEntry(
+            key=CONF_ENABLE_SEND_AUDIO,
+            type=ConfigEntryType.BOOLEAN,
+            label=None,
+            description=None,
+            default_value=False,
+            required=False,
+            category="features",
+        ),
+        ConfigEntry(
+            key=CONF_POLL_TIMEOUT,
+            type=ConfigEntryType.INTEGER,
+            label=None,
+            description=None,
+            default_value=DEFAULT_POLL_TIMEOUT,
+            range=(MIN_POLL_TIMEOUT, MAX_POLL_TIMEOUT),
+            required=False,
+            advanced=True,
+            category="bot",
+        ),
+    )

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Music Assistant — Telegram Mini App</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: var(--tg-theme-bg-color, #111827);
+        --secondary-bg: var(--tg-theme-secondary-bg-color, #1f2937);
+        --text: var(--tg-theme-text-color, #f9fafb);
+        --hint: var(--tg-theme-hint-color, #9ca3af);
+        --accent: var(--tg-theme-button-color, #229ed9);
+        --accent-text: var(--tg-theme-button-text-color, #ffffff);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        padding-top: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px) + 16px);
+        padding-bottom: calc(var(--tg-safe-area-inset-bottom, 0px) + 20px);
+        padding-left: 16px;
+        padding-right: 16px;
+      }
+
+      .shell {
+        max-width: 540px;
+        margin: 0 auto;
+        display: grid;
+        gap: 14px;
+      }
+
+      .card {
+        background: var(--secondary-bg);
+        border-radius: 16px;
+        padding: 16px;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 1.15rem;
+      }
+
+      .badge {
+        font-size: 0.75rem;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--accent) 22%, transparent);
+        color: var(--text);
+      }
+
+      .muted {
+        color: var(--hint);
+        font-size: 0.9rem;
+        line-height: 1.45;
+        margin: 8px 0 0;
+      }
+
+      .tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin-top: 12px;
+      }
+
+      .tab,
+      .btn {
+        border: 0;
+        border-radius: 12px;
+        padding: 10px 12px;
+        font-weight: 600;
+        cursor: pointer;
+        background: rgba(128, 128, 128, 0.16);
+        color: var(--text);
+      }
+
+      .tab.active,
+      .btn.primary {
+        background: var(--accent);
+        color: var(--accent-text);
+      }
+
+      .field {
+        display: grid;
+        gap: 6px;
+        margin-top: 12px;
+      }
+
+      label {
+        font-size: 0.85rem;
+        color: var(--hint);
+      }
+
+      input {
+        width: 100%;
+        border: 1px solid rgba(128, 128, 128, 0.25);
+        border-radius: 10px;
+        padding: 10px 12px;
+        background: var(--bg);
+        color: var(--text);
+        font-size: 0.95rem;
+      }
+
+      .actions {
+        margin-top: 14px;
+        display: flex;
+        gap: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <section class="card">
+        <div class="header">
+          <h1>Music Assistant</h1>
+          <span class="badge" id="envBadge">Web Browser</span>
+        </div>
+        <p class="muted">
+          Telegram Mini App shell for remote control, Party Mode onboarding, and foreground Sendspin listening.
+        </p>
+      </section>
+
+      <section class="card">
+        <strong>Transport Mode</strong>
+        <div class="tabs">
+          <button type="button" class="tab active" data-mode="webrtc">WebRTC Remote ID</button>
+          <button type="button" class="tab" data-mode="https">Direct HTTPS / WSS</button>
+        </div>
+
+        <div class="field" id="webrtcField">
+          <label for="remoteId">Music Assistant Remote ID</label>
+          <input id="remoteId" placeholder="MA-XXXX-XXXX" autocomplete="off" />
+        </div>
+
+        <div class="field" id="httpsField" hidden>
+          <label for="serverUrl">Music Assistant HTTPS URL</label>
+          <input id="serverUrl" placeholder="https://ma.example.com" autocomplete="off" />
+        </div>
+
+        <div class="actions">
+          <button type="button" class="btn primary" id="saveBtn">Save Connection Target</button>
+        </div>
+        <p class="muted" id="statusText">Ready to configure transport.</p>
+      </section>
+
+      <section class="card">
+        <strong>Audio Playback Note</strong>
+        <p class="muted">
+          Controlling home speakers works in any state. In-app Sendspin audio plays while this Mini App stays active in the foreground; for lock-screen mobile playback, request tracks via the bot's native <code>sendAudio</code> fallback.
+        </p>
+      </section>
+    </main>
+
+    <script>
+      (function () {
+        const tg = window.Telegram && window.Telegram.WebApp;
+        const envBadge = document.getElementById("envBadge");
+        const statusText = document.getElementById("statusText");
+        const remoteInput = document.getElementById("remoteId");
+        const serverInput = document.getElementById("serverUrl");
+        const webrtcField = document.getElementById("webrtcField");
+        const httpsField = document.getElementById("httpsField");
+        const tabs = document.querySelectorAll(".tab");
+        let mode = "webrtc";
+
+        if (tg) {
+          tg.ready();
+          if (typeof tg.expand === "function") tg.expand();
+          if (typeof tg.disableVerticalSwipes === "function") tg.disableVerticalSwipes();
+          if (typeof tg.requestFullscreen === "function") {
+            try {
+              tg.requestFullscreen();
+            } catch (_) {
+              /* Client version may not support fullscreen. */
+            }
+          }
+          envBadge.textContent = "Telegram v" + (tg.version || "WebApp");
+          if (typeof tg.onEvent === "function") {
+            tg.onEvent("activated", function () {
+              statusText.textContent = "Mini App active — ready to sync MA state.";
+            });
+          }
+        }
+
+        tabs.forEach(function (tab) {
+          tab.addEventListener("click", function () {
+            mode = tab.dataset.mode || "webrtc";
+            tabs.forEach(function (btn) {
+              btn.classList.toggle("active", btn === tab);
+            });
+            webrtcField.hidden = mode !== "webrtc";
+            httpsField.hidden = mode !== "https";
+          });
+        });
+
+        document.getElementById("saveBtn").addEventListener("click", function () {
+          const value = mode === "webrtc" ? remoteInput.value.trim() : serverInput.value.trim();
+          if (!value) {
+            statusText.textContent = "Enter a Remote ID or HTTPS URL first.";
+            return;
+          }
+          if (tg && tg.SecureStorage && typeof tg.SecureStorage.setItem === "function") {
+            tg.SecureStorage.setItem("ma_target", JSON.stringify({ mode: mode, value: value }));
+            statusText.textContent = "Saved to Telegram SecureStorage (" + mode + ").";
+          } else {
+            window.localStorage.setItem("ma_target", JSON.stringify({ mode: mode, value: value }));
+            statusText.textContent = "Saved locally (" + mode + ").";
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

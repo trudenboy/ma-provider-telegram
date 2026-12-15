@@ -1,0 +1,45 @@
+"""Tests for ``provider/manifest.json``, ``provider/config.py``, and ``provider/strings.json``."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from music_assistant_models.enums import ProviderType
+from music_assistant_models.provider import ProviderManifest
+
+from provider import config as _config
+from provider.config import build_config_entries
+
+PROVIDER_DIR = Path(_config.__file__).resolve().parent
+COMMON_CATEGORIES = {"server", "debug", "generic", "advanced"}
+
+
+def test_manifest_parses_cleanly() -> None:
+    """``manifest.json`` parses into ``ProviderManifest`` with empty requirements."""
+    raw = (PROVIDER_DIR / "manifest.json").read_text(encoding="utf-8")
+    manifest = ProviderManifest.from_json(raw)
+    assert manifest.type is ProviderType.PLUGIN
+    assert manifest.domain == "telegram"
+    assert manifest.requirements == []
+    assert manifest.multi_instance is False
+
+
+def test_strings_json_covers_all_config_entries_and_categories() -> None:
+    """Every config entry is de-literalized and documented in ``strings.json``."""
+    data = json.loads((PROVIDER_DIR / "strings.json").read_text(encoding="utf-8"))
+    categories = data["config_categories"]
+    config_entries = data["config_entries"]
+
+    entries = build_config_entries()
+    assert entries
+
+    for entry in entries:
+        assert entry.label is None, f"inline label on {entry.key!r}"
+        assert entry.description is None, f"inline description on {entry.key!r}"
+        assert entry.category in COMMON_CATEGORIES or entry.category in categories
+
+        key = entry.translation_key or entry.key
+        assert key in config_entries, f"missing strings.json entry for {key!r}"
+        assert config_entries[key].get("label")
+        assert config_entries[key].get("description")

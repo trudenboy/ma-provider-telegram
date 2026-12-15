@@ -1,0 +1,47 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+.worktrees/
+
+# Distribution / packaging
+*.egg-info/
+*.egg
+dist/
+build/
+docs-site/.astro/
+docs-site/node_modules/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local agent overrides (keep vendored .claude/skills/ tracked)
+CLAUDE.local.md
+.claude/settings.local.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# MA server clone (dev only)
+ma-server/
+
+# Test / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.ma-data/
+
+# uv lockfile is environment-dependent; not committed
+uv.lock

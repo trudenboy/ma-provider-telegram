@@ -1,0 +1,145 @@
+"""Tests for ``TelegramProvider`` lifecycle, HTTP routes, and fail-closed updates."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from music_assistant_models.errors import SetupFailedError
+
+from provider import setup as provider_setup
+from provider.bot_api import TelegramAPIError
+from provider.constants import (
+    CONF_ALLOWED_USER_IDS,
+    CONF_BOT_TOKEN,
+    CONF_MINIAPP_URL,
+    CONF_MOUNT_PATH,
+)
+from tests.conftest import build_aiohttp_app, make_manifest, make_provider_config
+
+if TYPE_CHECKING:
+    from unittest.mock import MagicMock
+
+    from tests.conftest import FakeWebserver
+
+
+async def test_setup_fails_without_token(mock_mass: MagicMock) -> None:
+    """``handle_async_init`` raises ``SetupFailedError`` when bot token is empty."""
+    provider = await provider_setup(
+        mock_mass,
+        make_manifest(),
+        make_provider_config({CONF_BOT_TOKEN: ""}),
+    )
+    with pytest.raises(SetupFailedError, match="Bot Token is required"):
+        await provider.handle_async_init()
+
+
+async def test_setup_fails_on_invalid_allowlist(mock_mass: MagicMock) -> None:
+    """``handle_async_init`` rejects malformed ``allowed_user_ids``."""
+    provider = await provider_setup(
+        mock_mass,
+        make_manifest(),
+        make_provider_config({CONF_BOT_TOKEN: "123:ABC", CONF_ALLOWED_USER_IDS: "not_a_number"}),
+    )
+    with pytest.raises(SetupFailedError, match="Invalid Telegram user ID"):
+        await provider.handle_async_init()
+
+
+async def test_setup_fails_when_get_me_errors(mock_mass: MagicMock) -> None:
+    """``handle_async_init`` translates ``TelegramAPIError`` into ``SetupFailedError``."""
+    provider = await provider_setup(
+        mock_mass,
+        make_manifest(),
+        make_provider_config({CONF_BOT_TOKEN: "123:BAD"}),
+    )
+    with (
+        patch(
+            "provider.provider.TelegramBotClient.get_me",
+            new=AsyncMock(side_effect=TelegramAPIError("getMe", 401, "Unauthorized")),
+        ),
+        pytest.raises(SetupFailedError, match="Unauthorized"),
+    ):
+        await provider.handle_async_init()
+
+
+async def test_lifecycle_routes_and_fail_closed_updates(
+    mock_mass: MagicMock,
+    fake_webserver: FakeWebserver,
+    aiohttp_client: Any,
+) -> None:
+    """Provider serves health/Mini App routes, enforces allowlist, and cleans up on unload."""
+    provider = await provider_setup(
+        mock_mass,
+        make_manifest(),
+        make_provider_config(
+            {
+                CONF_BOT_TOKEN: "123:ABC",
+                CONF_ALLOWED_USER_IDS: "42",
+                CONF_MOUNT_PATH: "/telegram",
+                CONF_MINIAPP_URL: "https://ma.example.com/telegram/app",
+            }
+        ),
+    )
+
+    send_mock = AsyncMock(return_value={"message_id": 1})
+
+    async def fake_get_updates(**_kwargs: Any) -> list[dict[str, Any]]:
+        await asyncio.sleep(0.05)
+        return []
+
+    with (
+        patch(
+            "provider.provider.TelegramBotClient.get_me",
+            new=AsyncMock(return_value={"username": "ma_bot"}),
+        ),
+        patch("provider.provider.TelegramBotClient.get_updates", side_effect=fake_get_updates),
+        patch("provider.provider.TelegramBotClient.send_message", new=send_mock),
+    ):
+        await provider.handle_async_init()
+        assert len(fake_webserver.routes) == 1
+
+        client = await aiohttp_client(build_aiohttp_app(fake_webserver))
+        health_resp = await client.get("/telegram/health")
+        assert health_resp.status == 200
+        health = await health_resp.json()
+        assert health["status"] == "ok"
+        assert health["bot_username"] == "ma_bot"
+        assert health["allowlist_configured"] is True
+
+        app_resp = await client.get("/telegram/app")
+        assert app_resp.status == 200
+        html = await app_resp.text()
+        assert "telegram-web-app.js" in html
+
+        missing_resp = await client.get("/telegram/unknown")
+        assert missing_resp.status == 404
+
+        # Unauthorized user is ignored (fail-closed)
+        await provider._handle_update(
+            {
+                "update_id": 1,
+                "message": {"from": {"id": 999}, "chat": {"id": 999}, "text": "/start"},
+            }
+        )
+        send_mock.assert_not_awaited()
+
+        # Authorized user gets /start with WebApp button and /status summary
+        await provider._handle_update(
+            {"update_id": 2, "message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "/start"}}
+        )
+        assert send_mock.await_count == 1
+        assert send_mock.await_args is not None
+        assert send_mock.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["web_app"][
+            "url"
+        ] == ("https://ma.example.com/telegram/app")
+
+        await provider._handle_update(
+            {"update_id": 3, "message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "/status"}}
+        )
+        assert send_mock.await_count == 2
+        assert "Players: 0" in send_mock.await_args.args[1]
+
+        await provider.unload()
+        assert fake_webserver.routes == []
