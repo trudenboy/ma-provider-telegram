@@ -11,6 +11,7 @@ import pytest
 from music_assistant_models.errors import SetupFailedError
 
 from provider import setup as provider_setup
+from provider.auth_bridge import TelegramAuthError
 from provider.bot_api import TelegramAPIError
 from provider.constants import (
     CONF_ALLOWED_USER_IDS,
@@ -192,5 +193,70 @@ async def test_miniapp_sdk_proxy_and_methods(
         sdk_resp = await client.get("/telegram/telegram-web-app.js")
         assert sdk_resp.status == 200
         assert "9.0" in await sdk_resp.text()
+
+        await provider.unload()
+
+
+async def test_miniapp_static_assets_and_auth_route(
+    mock_mass: MagicMock,
+    fake_webserver: FakeWebserver,
+    aiohttp_client: Any,
+) -> None:
+    """Provider serves app.css/app.js and handles POST /telegram/auth."""
+    provider = await provider_setup(
+        mock_mass,
+        make_manifest(),
+        make_provider_config(
+            {
+                CONF_BOT_TOKEN: "123:ABC",
+                CONF_ALLOWED_USER_IDS: "42",
+                CONF_MOUNT_PATH: "/telegram",
+            }
+        ),
+    )
+
+    async def fake_get_updates(**_kwargs: Any) -> list[dict[str, Any]]:
+        await asyncio.sleep(0.05)
+        return []
+
+    with (
+        patch(
+            "provider.provider.TelegramBotClient.get_me",
+            new=AsyncMock(return_value={"username": "ma_bot"}),
+        ),
+        patch("provider.provider.TelegramBotClient.get_updates", side_effect=fake_get_updates),
+    ):
+        await provider.handle_async_init()
+        client = await aiohttp_client(build_aiohttp_app(fake_webserver))
+
+        css_resp = await client.get("/telegram/app.css")
+        assert css_resp.status == 200
+        assert "text/css" in css_resp.headers["Content-Type"]
+        assert css_resp.headers.get("Cache-Control") == "no-store"
+
+        js_resp = await client.get("/telegram/app.js")
+        assert js_resp.status == 200
+        assert "application/javascript" in js_resp.headers["Content-Type"]
+        assert js_resp.headers.get("Cache-Control") == "no-store"
+
+        assert (await client.get("/telegram/auth")).status == 405
+        assert (await client.post("/telegram/auth", data="not json")).status == 400
+        assert (await client.post("/telegram/auth", json={})).status == 400
+
+        with patch(
+            "provider.provider.exchange_init_data_for_token",
+            new=AsyncMock(return_value={"token": "jwt_ok", "username": "admin"}),
+        ):
+            ok_resp = await client.post("/telegram/auth", json={"init_data": "signed_payload"})
+            assert ok_resp.status == 200
+            assert (await ok_resp.json())["token"] == "jwt_ok"
+
+        with patch(
+            "provider.provider.exchange_init_data_for_token",
+            new=AsyncMock(side_effect=TelegramAuthError(403, "Telegram user is not authorized")),
+        ):
+            denied_resp = await client.post("/telegram/auth", json={"init_data": "signed_payload"})
+            assert denied_resp.status == 403
+            assert "not authorized" in (await denied_resp.json())["error"]
 
         await provider.unload()

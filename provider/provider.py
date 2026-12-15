@@ -14,6 +14,7 @@ from music_assistant_models.errors import SetupFailedError
 
 from music_assistant.models.plugin import PluginProvider
 
+from .auth_bridge import TelegramAuthError, exchange_init_data_for_token
 from .bot_api import TelegramAPIError, TelegramBotClient
 from .config import build_config_entries
 from .constants import (
@@ -34,7 +35,12 @@ if TYPE_CHECKING:
     from music_assistant_models.config_entries import ConfigEntry
 
 LOGGER = logging.getLogger(__name__)
-MINIAPP_INDEX_PATH = Path(__file__).resolve().parent / "miniapp" / "index.html"
+MINIAPP_DIR = Path(__file__).resolve().parent / "miniapp"
+MINIAPP_INDEX_PATH = MINIAPP_DIR / "index.html"
+MINIAPP_ASSETS: dict[str, tuple[str, str]] = {
+    "/app.css": ("app.css", "text/css"),
+    "/app.js": ("app.js", "application/javascript"),
+}
 TELEGRAM_WEBAPP_JS_URL = "https://telegram.org/js/telegram-web-app.js"
 FALLBACK_WEBAPP_JS_SHIM = """(function () {
   if (window.Telegram && window.Telegram.WebApp) return;
@@ -68,12 +74,14 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
     """Music Assistant plugin provider running a Telegram bot and Mini App shell."""
 
     _bot_client: TelegramBotClient | None = None
+    _bot_token: str = ""
     _bot_username: str | None = None
     _poll_task: asyncio.Task[None] | None = None
     _unregister_routes: Callable[[], None] | None = None
     _allowed_user_ids: frozenset[int] = frozenset()
     _mount_path: str = DEFAULT_MOUNT_PATH
     _miniapp_html: str = ""
+    _miniapp_assets: dict[str, tuple[str, str]] | None = None
     _telegram_js: str | None = None
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
@@ -105,17 +113,27 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
             raw_mount if isinstance(raw_mount, str) else DEFAULT_MOUNT_PATH
         )
 
+        self._bot_token = bot_token
         self._bot_client = TelegramBotClient(self.mass.http_session, bot_token)
         try:
             bot_profile = await self._bot_client.get_me()
         except (TelegramAPIError, aiohttp.ClientError, TimeoutError) as err:
             self._bot_client = None
+            self._bot_token = ""
             raise SetupFailedError(f"Failed to verify Telegram bot token: {err}") from err
 
         username = bot_profile.get("username")
         self._bot_username = str(username) if username else None
 
         self._miniapp_html = await asyncio.to_thread(MINIAPP_INDEX_PATH.read_text, encoding="utf-8")
+        loaded_assets: dict[str, tuple[str, str]] = {}
+        for route_suffix, (filename, content_type) in MINIAPP_ASSETS.items():
+            asset_text = await asyncio.to_thread(
+                (MINIAPP_DIR / filename).read_text,
+                encoding="utf-8",
+            )
+            loaded_assets[route_suffix] = (asset_text, content_type)
+        self._miniapp_assets = loaded_assets
         self._unregister_routes = self.mass.webserver.register_dynamic_route(
             f"{self._mount_path}/*",
             self._handle_http_request,
@@ -142,7 +160,9 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
             self._unregister_routes = None
 
         self._bot_client = None
+        self._bot_token = ""
         self._bot_username = None
+        self._miniapp_assets = None
         self._telegram_js = None
 
     def _is_user_allowed(self, user_id: int | None) -> bool:
@@ -152,7 +172,17 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         return user_id in self._allowed_user_ids
 
     async def _handle_http_request(self, request: web.Request) -> web.StreamResponse:
-        """Serve the Mini App shell, WebApp SDK script, and health check."""
+        """Serve the Mini App shell, auth bridge, WebApp SDK script, and health check."""
+        rel_path = request.path.removeprefix(self._mount_path).rstrip("/")
+        if rel_path == "/auth":
+            if request.method != "POST":
+                return web.Response(
+                    status=405,
+                    text="Method Not Allowed",
+                    headers={"Allow": "POST"},
+                )
+            return await self._handle_auth_request(request)
+
         if request.method not in ("GET", "HEAD"):
             return web.Response(
                 status=405,
@@ -167,7 +197,6 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
             request.headers.get("User-Agent", "")[:80],
         )
 
-        rel_path = request.path.removeprefix(self._mount_path).rstrip("/")
         if rel_path == "/health":
             return web.json_response(
                 {
@@ -185,6 +214,13 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
                 content_type="application/javascript",
                 headers={"Cache-Control": "public, max-age=3600"},
             )
+        if self._miniapp_assets and rel_path in self._miniapp_assets:
+            asset_text, content_type = self._miniapp_assets[rel_path]
+            return web.Response(
+                text=asset_text,
+                content_type=content_type,
+                headers={"Cache-Control": "no-store"},
+            )
         if rel_path in ("", "/app"):
             return web.Response(
                 text=self._miniapp_html,
@@ -192,6 +228,40 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
                 headers={"Cache-Control": "no-store"},
             )
         return web.Response(status=404, text="Not found")
+
+    async def _handle_auth_request(self, request: web.Request) -> web.StreamResponse:
+        """Exchange Telegram WebApp ``initData`` for a Music Assistant JWT."""
+        try:
+            body: Any = await request.json()
+        except ValueError, aiohttp.ContentTypeError:
+            return web.json_response(
+                {"error": "Invalid JSON body"},
+                status=400,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        init_data = body.get("init_data") if isinstance(body, dict) else None
+        if not isinstance(init_data, str) or not init_data.strip():
+            return web.json_response(
+                {"error": "init_data is required"},
+                status=400,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        try:
+            payload = await exchange_init_data_for_token(
+                self.mass,
+                init_data=init_data,
+                bot_token=self._bot_token,
+                allowed_user_ids=self._allowed_user_ids,
+            )
+        except TelegramAuthError as err:
+            return web.json_response(
+                {"error": err.message},
+                status=err.status,
+                headers={"Cache-Control": "no-store"},
+            )
+        return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
     async def _get_telegram_webapp_js(self) -> str:
         """Return cached ``telegram-web-app.js`` from Telegram CDN or fallback shim."""
