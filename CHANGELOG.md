@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+### Added
+- 1-click Telegram account pairing during setup ([provider/setup_flow.py](provider/setup_flow.py)) via deep link (`t.me/<bot>?start=pair_...`) with 2-minute timeout fallback and step-by-step setup guides linking to `@BotFather` and `@userinfobot`.
+- Connection mode selector (`auto`, `remote_access`, `direct_https`, `bot_only`) with Home Assistant Ingress URL exclusion and automatic Bot Menu Button / command list synchronization on startup (`setMyCommands`, `setChatMenuButton`).
+- Zero-Config Remote Access Mini App transport ([provider/miniapp/webrtc.js](provider/miniapp/webrtc.js)) over MA 2.11 WebRTC (`ma-api` + binary `http_proxy` DataChannels), header-based `X-Telegram-Init-Data` auth on `POST /telegram/auth`, bounded `Blob URL` artwork caching, and automated GitHub Pages static Mini App publishing (`https://trudenboy.github.io/ma-provider-telegram/app/`).
+- Built-in **Telegram Connect** provider page inside Music Assistant ([provider/connect_page.py](provider/connect_page.py), manifest `"page"`) with live status, diagnostics (including Docker bridge `publish_ip` warning), 1-click single-use 10-minute invite links, allowed-user management, and manual bot menu sync.
+- Chat-only playback controls (`/now` with interactive inline transport/volume keyboard, `/players`, `/search <query>`, `/invite`, and `callback_query` handling).
+- Full Russian localization ([provider/translations/ru_RU.json](provider/translations/ru_RU.json)) and updated documentation (`configuration`, `mini-app`, `bot-and-widgets`).
+
+### Fixed
+- Load provider `strings.json` and translations explicitly on setup flow and provider initialization (`ensure_provider_strings_loaded`) so UI labels, descriptions, and localized strings render reliably in both community and local development installations.
+- Updated [provider/manifest.json](provider/manifest.json) description and [README.md](README.md) to accurately reflect `v0.2.0` features and external hosts for Community Catalog admission.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added

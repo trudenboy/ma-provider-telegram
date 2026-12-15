@@ -13,33 +13,40 @@
 **Related providers:** [Web Kiosk](https://github.com/trudenboy/ma-provider-web-kiosk) · [FastMCP Server](https://github.com/trudenboy/ma-provider-mcp)
 <!-- <<< ma-provider-tools sync (readme header) <<< -->
 
-**Telegram** plugin provider for [Music Assistant](https://github.com/music-assistant/server) (2.11+): long-polling Telegram bot, Mini App remote & player shell, live Now Playing HTML Widgets (Bot API 10.4), Party Mode via MA `join_codes`, and a foreground-first audio strategy (Sendspin over WebRTC/WSS + native `sendAudio` fallback).
+**Telegram** plugin provider for [Music Assistant](https://github.com/music-assistant/server) (2.11+): control Music Assistant from Telegram via a long-polling bot, interactive chat controls, and a Mini App remote (Direct HTTPS or MA Remote Access WebRTC), with 1-click pairing and a built-in **Telegram Connect** page.
 
-## Architecture Overview (Variant C)
-
-This provider combines a server-side `PluginProvider` inside Music Assistant with a Telegram Mini App frontend:
+## Features
 
 - **Zero-webhook Telegram Bot (Long Polling):** Runs inside Music Assistant using `self.mass.http_session` against the Telegram Bot API — no inbound port forwarding, public IP, or external bot backend required.
-- **Dual-transport Mini App:**
-  - **Zero-config Remote Access:** Connects through MA 2.11's built-in `WebRTCGateway` (`Remote ID` `MA-XXXX-XXXX`, multiplexing `ma-api`, `sendspin`, and binary `http_proxy` DataChannels).
-  - **Direct HTTPS/WSS:** Connects directly to `wss://<host>/ws`, `wss://<host>/sendspin`, and `https://<host>/imageproxy` when MA is exposed via reverse proxy or tunnel.
-- **Bot API 8.0–10.5 Integration:**
-  - `requestFullscreen()`, `disableVerticalSwipes()`, `safeAreaInset` / `contentSafeAreaInset`, and `SecureStorage` (MA JWT + Remote ID).
-  - Bot API 10.4 HTML Widgets (`sendWidget` / `editMessageWidgetData`) for a live Now Playing mini-remote inside chat messages.
-  - Party Mode guest onboarding via MA `join_codes` and Bot API 10.0 Guest Mode.
-- **Audio Strategy & WebView Constraints:**
-  - **Remote control** for all MA speakers/groups works reliably regardless of screen state.
-  - **In-app listening (Sendspin)** works while the Mini App is active in the foreground. Mobile OSes (`iOS WKWebView` / Android WebView) suspend `AudioContext` and WebRTC data channels when Telegram is backgrounded or the screen is locked and do not expose a native `MediaSession` bridge.
-  - **Background mobile listening fallback:** Optional native `sendAudio` delivery to chat uses Telegram's built-in background audio player with lock-screen controls.
+- **1-Click Onboarding & Guided Setup Flow:**
+  - Step-by-step setup flow inside Music Assistant with clickable links to [@BotFather](https://t.me/BotFather) and [@userinfobot](https://t.me/userinfobot), encrypted credential storage, and full English & Russian (`ru_RU`) translations.
+  - 1-click Telegram account pairing via deep link (`t.me/<bot>?start=pair_...`) with 2-minute timeout fallback, plus automatic Bot Menu Button and command synchronization (`setMyCommands`, `setChatMenuButton`).
+- **4 Connection Modes (`Auto`, `Zero-Config Remote Access`, `Direct HTTPS`, `Bot Only`):**
+  - **Zero-Config Remote Access:** Connects the Mini App over MA 2.11's built-in WebRTC gateway (`#rid=<Remote ID>`) using `ma-api` and binary `http_proxy` DataChannels, hosted cleanly on GitHub Pages.
+  - **Direct HTTPS:** Connects directly to `wss://<host>/ws` and `/telegram/app` when Music Assistant is exposed via your own reverse proxy or tunnel (Home Assistant Ingress paths are excluded).
+  - **Bot Only:** Full chat-only operation with zero Mini App or WebRTC requirements.
+- **Mini App Remote Control:** Now Playing, Queue, Search & Recently Played, Player Picker, persistent Mini-Player bar, tactile press/loading feedback, `SecureStorage` token caching, and `X-Telegram-Init-Data` HMAC-SHA256 authentication.
+- **Built-in Telegram Connect Page:** Native provider page (`Telegram Connect`) inside Music Assistant showing live status, diagnostics (including Docker bridge `publish_ip` check), 1-click single-use 10-minute invite links, allowed-user management, and manual bot menu sync.
+- **Interactive Chat Controls:** `/start`, `/status`, `/now` (with inline transport & volume keyboard), `/players`, `/search <query>`, `/invite`, and `callback_query` handling — fail-closed by default via `allowed_user_ids`.
 
-See [SPEC.md](SPEC.md) for the complete architecture and roadmap.
+> **Roadmap:** Additional features such as Bot API 10.4 live Now Playing HTML Widgets, Party Mode (`join_codes`), and in-app Sendspin audio playback are tracked in [SPEC.md](SPEC.md).
 
 ## Quick Start
 
-1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the Bot Token.
-2. Enable **Telegram** in **Music Assistant → Settings → Plugin Providers**.
-3. Enter your **Bot Token** and add at least one numeric Telegram user ID to **Allowed Telegram user IDs** (fail-closed by default: unauthorized users are ignored).
-4. Start the bot with `/start` or `/status` in Telegram.
+1. Open [@BotFather](https://t.me/BotFather) in Telegram, run `/newbot`, and copy the HTTP API **Bot Token**.
+2. In Music Assistant, open **Settings → Plugin Providers → Add → Telegram**.
+3. Paste the **Bot Token**, keep **Pair my Telegram account in 1 click** enabled, open the generated link in Telegram, and press **Start**.
+4. Choose your connection mode (**Auto** is recommended) and finish setup.
+5. Open your bot in Telegram and send `/start`, `/now`, `/players`, or tap the **Menu Button** to launch the Mini App.
+
+## Network & External Services
+
+This provider contacts only the following hosts:
+
+- `https://api.telegram.org` — Telegram Bot API (long polling, messages, inline keyboards, bot commands, and Menu Button configuration).
+- `https://telegram.org/js/telegram-web-app.js` — official Telegram WebApp JS SDK, optionally cached in memory and served to the Mini App browser on `/telegram/telegram-web-app.js` (never executed server-side).
+- `https://trudenboy.github.io/ma-provider-telegram/app/` — optional static Mini App frontend for **Zero-Config Remote Access** mode; the `#rid=<Remote ID>` fragment stays client-side in the browser and is never sent to GitHub Pages.
+- `wss://signaling.music-assistant.io/ws` — official Music Assistant Remote Access WebRTC signaling server (used browser-side by the Mini App in Remote Access mode).
 
 ## Development
 

@@ -2,7 +2,7 @@
   "type": "plugin",
   "domain": "telegram",
   "name": "Telegram",
-  "description": "Control Music Assistant from Telegram with a bot, live Now Playing HTML Widgets, Party Mode, and a Mini App player.",
+  "description": "Control Music Assistant from Telegram via a long-polling bot, chat controls, and a Mini App remote (Direct HTTPS or MA Remote Access WebRTC), with 1-click pairing and a Telegram Connect page.",
   "codeowners": ["@trudenboy"],
   "stage": "experimental",
   "requirements": [],
