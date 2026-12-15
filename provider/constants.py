@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 
 # Configuration entry keys
@@ -30,6 +31,8 @@ DEFAULT_HOSTED_MINIAPP_URL = "https://trudenboy.github.io/ma-provider-telegram/a
 HEADER_TELEGRAM_INIT_DATA = "X-Telegram-Init-Data"
 PAIRING_START_PREFIX = "pair_"
 PAIRING_TIMEOUT_SECONDS = 120.0
+INVITE_START_PREFIX = "invite_"
+INVITE_TTL_SECONDS = 600.0
 SETUP_PAIR_VIA_TELEGRAM = "pair_via_telegram"
 
 # Runtime defaults
@@ -92,6 +95,35 @@ def merge_allowed_user_ids(existing_raw: str, new_user_id: int) -> str:
     existing = set(parse_allowed_user_ids(existing_raw))
     existing.add(new_user_id)
     return ", ".join(str(uid) for uid in sorted(existing))
+
+
+def remove_allowed_user_id(existing_raw: str, user_id: int) -> str:
+    """Remove ``user_id`` from an allowlist string and return normalized CSV."""
+    existing = set(parse_allowed_user_ids(existing_raw))
+    existing.discard(user_id)
+    return ", ".join(str(uid) for uid in sorted(existing))
+
+
+def diagnose_publish_ip(publish_ip: str | None) -> tuple[bool, str]:
+    """Check whether MA streamserver ``publish_ip`` looks reachable by LAN players."""
+    cleaned = (publish_ip or "").strip()
+    if not cleaned:
+        return (False, "Streamserver publish_ip is not set.")
+    try:
+        addr = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return (False, f"Streamserver publish_ip ({cleaned}) is not a valid IP address.")
+    if addr.is_loopback or addr.is_unspecified:
+        return (
+            False,
+            f"Streamserver publish_ip ({cleaned}) is loopback/unspecified; LAN speakers cannot stream audio.",
+        )
+    if addr.version == 4 and addr in ipaddress.ip_network("172.16.0.0/12"):
+        return (
+            False,
+            f"Streamserver publish_ip ({cleaned}) looks like a Docker bridge address; set your host LAN IP in Settings -> System -> Network.",
+        )
+    return (True, f"Streamserver publish_ip ({cleaned}) looks reachable on LAN.")
 
 
 def is_direct_https_url(url: str) -> bool:

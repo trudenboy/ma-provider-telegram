@@ -11,5 +11,10 @@
   "multi_instance": false,
   "builtin": false,
   "has_setup_flow": true,
+  "page": {
+    "label": "Telegram Connect",
+    "scope": "providers.read",
+    "icon": "mdi-send"
+  },
   "icon": "mdi-send"
 }

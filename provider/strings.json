@@ -65,5 +65,8 @@
       "title": "Choose Connection Mode",
       "description": "Detected setup: {0}. Confirm your connection mode and authorized Telegram user IDs."
     }
+  },
+  "page": {
+    "label": "Telegram Connect"
   }
 }

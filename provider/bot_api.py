@@ -148,6 +148,29 @@ class TelegramBotClient:
             raise TelegramAPIError("sendMessage", None, "Unexpected response type")
         return result
 
+    async def edit_message_text(
+        self,
+        chat_id: int | str,
+        message_id: int,
+        text: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | bool:
+        """Edit text and optional inline keyboard of an existing message."""
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "text": text,
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        result = await self._request("editMessageText", payload)
+        if isinstance(result, bool):
+            return result
+        if isinstance(result, dict):
+            return result
+        return True
+
     async def send_widget(
         self,
         chat_id: int | str,
