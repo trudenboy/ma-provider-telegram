@@ -55,9 +55,9 @@
       "label": "Enable Party Mode",
       "description": "Allow generating short-lived Music Assistant guest join codes for group and party sessions."
     },
-    "enable_send_audio": {
-      "label": "Enable native sendAudio fallback",
-      "description": "Allow sending requested tracks as native Telegram audio messages for lock-screen mobile playback."
+    "enable_sendspin": {
+      "label": "Enable in-app Sendspin audio",
+      "description": "Allow foreground audio streaming directly inside the Telegram Mini App via Music Assistant's Sendspin protocol."
     },
     "poll_timeout": {
       "label": "Long-polling timeout (seconds)",

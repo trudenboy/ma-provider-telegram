@@ -72,6 +72,7 @@
       this.pc = null;
       this.apiChannel = null;
       this.proxyChannel = null;
+      this.sendspinChannel = null;
       this.sessionId = null;
       this.remoteDescriptionSet = false;
       this.iceCandidateBuffer = [];
@@ -198,6 +199,81 @@
       return this._sendProxyOnApiChannel(method, path, headers);
     }
 
+    openSendspinChannel(handlers) {
+      if (!this.pc || this.closed) {
+        return Promise.reject(new Error("WebRTC peer connection is not ready"));
+      }
+      if (this.sendspinChannel && this.sendspinChannel.readyState === "open") {
+        return Promise.resolve(this.sendspinChannel);
+      }
+      this.closeSendspinChannel();
+      const ch = this.pc.createDataChannel("sendspin", { ordered: true });
+      ch.binaryType = "arraybuffer";
+      this.sendspinChannel = ch;
+      const onMessage = (handlers && handlers.onMessage) || function () {};
+      const onBinary = (handlers && handlers.onBinary) || function () {};
+      const onClose = (handlers && handlers.onClose) || function () {};
+
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            this.closeSendspinChannel();
+            reject(new Error("Sendspin DataChannel timed out"));
+          }
+        }, 12000);
+
+        ch.onopen = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(ch);
+          }
+        };
+        ch.onerror = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error("Sendspin DataChannel failed"));
+          }
+        };
+        ch.onclose = () => {
+          if (this.sendspinChannel === ch) {
+            this.sendspinChannel = null;
+          }
+          onClose();
+        };
+        ch.onmessage = async (event) => {
+          if (typeof event.data === "string") {
+            onMessage(event.data);
+            return;
+          }
+          let buf = event.data;
+          if (typeof Blob !== "undefined" && buf instanceof Blob) {
+            buf = await buf.arrayBuffer();
+          }
+          if (buf instanceof ArrayBuffer) {
+            onBinary(buf);
+          }
+        };
+      });
+    }
+
+    sendSendspin(data) {
+      if (!this.sendspinChannel || this.sendspinChannel.readyState !== "open") {
+        throw new Error("Sendspin DataChannel is not open");
+      }
+      this.sendspinChannel.send(data);
+    }
+
+    closeSendspinChannel() {
+      try {
+        if (this.sendspinChannel) this.sendspinChannel.close();
+      } catch (_) {}
+      this.sendspinChannel = null;
+    }
+
     close() {
       this.closed = true;
       if (this.activeProxy) {
@@ -218,6 +294,7 @@
       try {
         if (this.proxyChannel) this.proxyChannel.close();
       } catch (_) {}
+      this.closeSendspinChannel();
       try {
         if (this.pc) this.pc.close();
       } catch (_) {}
@@ -502,5 +579,12 @@
     }
   }
 
-  window.MaWebRtcTransport = MaWebRtcTransport;
+  const globalTarget = typeof window !== "undefined" ? window : globalThis;
+  globalTarget.MaWebRtcTransport = MaWebRtcTransport;
+  globalTarget.MaWebRtcHelpers = {
+    base64ToBytes: base64ToBytes,
+    bytesToBase64: bytesToBase64,
+    hexToBytes: hexToBytes,
+    buildProxyResponse: buildProxyResponse,
+  };
 })();

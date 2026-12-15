@@ -190,3 +190,62 @@ async def test_telegram_bot_client_calls_and_errors(aiohttp_client: Any) -> None
 
     with pytest.raises(TelegramAPIError, match="Bad Request"):
         await bot.send_message(42, "fail")
+
+
+def test_validate_webapp_init_data_edge_cases() -> None:
+    """``validate_webapp_init_data`` rejects empty inputs, bad encoding, and non-numeric auth_date."""
+    with pytest.raises(ValueError, match="required"):
+        validate_webapp_init_data("", "token")
+    with pytest.raises(ValueError, match="Empty init_data"):
+        validate_webapp_init_data("&&&", "token")
+    with pytest.raises(ValueError, match="Missing or invalid auth_date"):
+        validate_webapp_init_data("hash=abc&auth_date=not_int", "token")
+
+
+async def test_telegram_bot_client_edge_responses(aiohttp_client: Any) -> None:
+    """``TelegramBotClient`` handles ``edit_message_text``, ``chat_id`` menus, and bad JSON."""
+
+    async def handle_bot(request: web.Request) -> web.Response:
+        method = request.match_info["method"]
+        payload = await request.json()
+        if method == "editMessageText":
+            if payload.get("text") == "dict":
+                return web.json_response({"ok": True, "result": {"message_id": 55}})
+            if payload.get("text") == "scalar":
+                return web.json_response({"ok": True, "result": "ok"})
+            return web.json_response({"ok": True, "result": True})
+        if method == "setChatMenuButton":
+            assert payload.get("chat_id") == 42
+            return web.json_response({"ok": True, "result": True})
+        if method == "getMe":
+            return web.json_response({"ok": True, "result": ["not-a-dict"]})
+        if method == "getUpdates":
+            return web.json_response({"ok": True, "result": {"not": "list"}})
+        if method == "sendMessage":
+            return web.json_response({"ok": True, "result": "bad"})
+        if method == "sendWidget":
+            return web.json_response({"ok": True, "result": 123})
+        return web.Response(text="<html>not json</html>", status=502, content_type="text/html")
+
+    app = web.Application()
+    app.router.add_post("/bot{token}/{method}", handle_bot)
+    client_session = await aiohttp_client(app)
+    bot = TelegramBotClient(
+        client_session.session, "SECRET", api_base=str(client_session.make_url(""))
+    )
+
+    assert await bot.edit_message_text(42, 55, "bool", reply_markup={"inline_keyboard": []}) is True
+    assert await bot.edit_message_text(42, 55, "dict") == {"message_id": 55}
+    assert await bot.edit_message_text(42, 55, "scalar") is True
+    assert await bot.set_chat_menu_button(menu_button={"type": "commands"}, chat_id=42) is True
+
+    with pytest.raises(TelegramAPIError, match="Unexpected response type"):
+        await bot.get_me()
+    with pytest.raises(TelegramAPIError, match="Unexpected response type"):
+        await bot.get_updates()
+    with pytest.raises(TelegramAPIError, match="Unexpected response type"):
+        await bot.send_message(42, "hello")
+    with pytest.raises(TelegramAPIError, match="Unexpected response type"):
+        await bot.send_widget(42, "<b>hi</b>")
+    with pytest.raises(TelegramAPIError, match="Invalid JSON response"):
+        await bot.answer_callback_query("cb_bad")

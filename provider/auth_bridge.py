@@ -78,6 +78,36 @@ async def exchange_init_data_for_token(
         "username": target_user.username,
         "display_name": target_user.display_name or target_user.username,
         "telegram_user_id": tg_user_id,
+        "role": target_user.role.value
+        if isinstance(target_user.role, UserRole)
+        else str(target_user.role),
+        "ws_path": "/ws",
+        "sendspin_path": "/sendspin",
+    }
+
+
+async def exchange_join_code_for_token(
+    mass: MusicAssistant,
+    *,
+    join_code: str,
+) -> dict[str, Any]:
+    """Exchange a Party Mode ``join_code`` for a scoped Music Assistant ``GUEST`` JWT."""
+    cleaned = join_code.strip()
+    if not cleaned:
+        raise TelegramAuthError(400, "join code is required")
+
+    result = await mass.webserver.auth.exchange_join_code(cleaned)
+    if not isinstance(result, dict) or not result.get("success") or not result.get("access_token"):
+        err_msg = getattr(result, "error", None) or "Invalid or expired join code"
+        raise TelegramAuthError(401, str(err_msg))
+
+    raw_user = result.get("user")
+    user_info: dict[str, Any] = raw_user if isinstance(raw_user, dict) else {}
+    return {
+        "token": str(result["access_token"]),
+        "username": str(user_info.get("username") or "guest"),
+        "display_name": "Party Guest",
+        "role": str(user_info.get("role") or UserRole.GUEST.value),
         "ws_path": "/ws",
         "sendspin_path": "/sendspin",
     }

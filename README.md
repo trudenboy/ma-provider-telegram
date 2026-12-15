@@ -27,11 +27,11 @@
   - **Zero-Config Remote Access:** Connects the Mini App over MA 2.11's built-in WebRTC gateway (`#rid=<Remote ID>`) using `ma-api` and binary `http_proxy` DataChannels, hosted cleanly on GitHub Pages.
   - **Direct HTTPS:** Connects directly to `wss://<host>/ws` and `/telegram/app` when Music Assistant is exposed via your own reverse proxy or tunnel (Home Assistant Ingress paths are excluded).
   - **Bot Only:** Full chat-only operation with zero Mini App or WebRTC requirements.
-- **Mini App Remote Control:** Now Playing, Queue, Search & Recently Played, Player Picker, persistent Mini-Player bar, tactile press/loading feedback, `SecureStorage` token caching, and `X-Telegram-Init-Data` HMAC-SHA256 authentication.
-- **Built-in Telegram Connect Page:** Native provider page (`Telegram Connect`) inside Music Assistant showing live status, diagnostics (including Docker bridge `publish_ip` check), 1-click single-use 10-minute invite links, allowed-user management, and manual bot menu sync.
-- **Interactive Chat Controls:** `/start`, `/status`, `/now` (with inline transport & volume keyboard), `/players`, `/search <query>`, `/invite`, and `callback_query` handling — fail-closed by default via `allowed_user_ids`.
+- **Mini App Remote Control:** Now Playing, Queue, Search & Recently Played, Player Picker, persistent Mini-Player bar, tactile press/loading feedback, `SecureStorage` token caching, `X-Telegram-Init-Data` HMAC-SHA256 authentication, foreground in-app Sendspin playback (**Listen Here**), and `activated`/`deactivated` lifecycle recovery.
+- **Built-in Telegram Connect Page:** Native provider page (`Telegram Connect`) inside Music Assistant showing live status, diagnostics (including Docker bridge `publish_ip` check), 1-click single-use 10-minute invite links, Party Mode guest code controls, allowed-user management, and manual bot menu sync.
+- **Interactive Chat Controls & Bot API 10.4 HTML Widgets:** `/start`, `/status`, `/now` (with inline transport & volume keyboard), `/widget` (live event-driven HTML widget with `/now` fallback), `/players`, `/search <query>`, `/invite`, `/party`, and `callback_query` / `widget_query` handling — fail-closed by default via `allowed_user_ids`.
 
-> **Roadmap:** Additional features such as Bot API 10.4 live Now Playing HTML Widgets, Party Mode (`join_codes`), and in-app Sendspin audio playback are tracked in [SPEC.md](SPEC.md).
+> **Architecture & Roadmap:** Full design details and platform boundaries are tracked in [SPEC.md](SPEC.md).
 
 ## Quick Start
 
@@ -55,9 +55,10 @@ This provider contacts only the following hosts:
 ```bash
 ./scripts/setup.sh
 .venv/bin/pytest -q
+node --test tests/js/miniapp.test.mjs
 .venv/bin/ruff check provider tests
 .venv/bin/mypy provider tests
-.venv/bin/codespell
+.venv/bin/codespell provider tests specs docs-site/src README.md SPEC.md CONTEXT.md CLAUDE.local.md CHANGELOG.md
 .venv/bin/python scripts/check_upstream_rules.py
 .venv/bin/python scripts/check_method_order.py
 ```

@@ -55,9 +55,9 @@
       "label": "Режим вечеринки (Party Mode)",
       "description": "Разрешить генерацию гостевых кодов Music Assistant для совместного управления очередью."
     },
-    "enable_send_audio": {
-      "label": "Отправка треков через sendAudio",
-      "description": "Разрешить отправку треков аудиосообщениями в Telegram для фонового воспроизведения с экрана блокировки."
+    "enable_sendspin": {
+      "label": "Встроенный звук Sendspin в Mini App",
+      "description": "Разрешить потоковое воспроизведение аудио прямо в окне Mini App по протоколу Music Assistant Sendspin (пока приложение открыто)."
     },
     "poll_timeout": {
       "label": "Таймаут long-polling (сек.)",

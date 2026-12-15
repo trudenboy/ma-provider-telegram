@@ -32,6 +32,11 @@ Clicking **Run Diagnostics** (`GET <mount_path>/connect/api/diagnostics`) checks
 - **Create Invite Link (`POST .../api/invite`):** Issues a single-use cryptographic code valid for **10 minutes** (`https://t.me/<bot>?start=invite_...`). When the recipient opens the link and taps **Start**, their numeric Telegram ID is persisted into `allowed_user_ids` automatically.
 - **Remove User (`POST .../api/users/remove`):** Immediately revokes access for a selected numeric Telegram user ID from `allowed_user_ids` and invalidates any cached Mini App session.
 
-### 4. Bot Menu & Command Sync
+### 4. Party Mode (Guest Access)
+
+- **Start Party Code (`POST .../api/party/start`):** When `enable_party_mode` is enabled, creates or displays the active Music Assistant `GUEST` join code and shareable `t.me/<bot>?start=party_<code>` link.
+- **Revoke Guests (`POST .../api/party/revoke`):** Immediately invalidates all active party join codes and disconnects guest sessions.
+
+### 5. Bot Menu & Command Sync
 
 - **Sync Bot Menu & Commands (`POST .../api/sync-bot`):** Re-pushes `setMyCommands` and `setChatMenuButton` to Telegram immediately — useful right after enabling MA Remote Access or changing your External URL.

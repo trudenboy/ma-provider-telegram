@@ -5,29 +5,54 @@
   const TOKEN_KEY = "ma_tg_token";
   const PLAYER_KEY = "ma_tg_player_id";
   const REMOTE_ID_KEY = "ma_tg_remote_id";
+  const SENDSPIN_CLIENT_KEY = "ma_tg_sendspin_client_id";
   const MAX_IMAGE_CACHE = 80;
 
-  function parseHashConfig() {
-    const raw = (location.hash || "").replace(/^#/, "");
-    if (!raw) return { rid: "", mount: "" };
-    const params = new URLSearchParams(raw);
-    const rid = (params.get("rid") || "").trim();
-    const mountRaw = (params.get("mount") || "").trim();
+  function parseHashConfig(hashStr, searchStr, startParam) {
+    const rawHash = (
+      hashStr !== undefined ? hashStr : typeof location !== "undefined" ? location.hash : ""
+    ).replace(/^#/, "");
+    const rawSearch = (
+      searchStr !== undefined ? searchStr : typeof location !== "undefined" ? location.search : ""
+    ).replace(/^\?/, "");
+    const hashParams = rawHash ? new URLSearchParams(rawHash) : null;
+    const searchParams = rawSearch ? new URLSearchParams(rawSearch) : null;
+    const rid = ((hashParams && hashParams.get("rid")) || "").trim();
+    const mountRaw = ((hashParams && hashParams.get("mount")) || "").trim();
     const mount = mountRaw ? "/" + mountRaw.replace(/^\/+|\/+$/g, "") : "";
-    return { rid: rid, mount: mount };
+    let joinCode = (
+      (hashParams && hashParams.get("join")) ||
+      (searchParams && searchParams.get("join")) ||
+      ""
+    ).trim();
+    if (!joinCode && typeof startParam === "string" && startParam.startsWith("party_")) {
+      joinCode = startParam.slice("party_".length).trim();
+    }
+    return { rid: rid, mount: mount, joinCode: joinCode };
   }
 
-  const hashConfig = parseHashConfig();
-  const isHostedStatic = location.hostname.endsWith(".github.io");
+  const tgStartParam =
+    typeof window !== "undefined" &&
+    window.Telegram &&
+    window.Telegram.WebApp &&
+    window.Telegram.WebApp.initDataUnsafe
+      ? window.Telegram.WebApp.initDataUnsafe.start_param || ""
+      : "";
+  const hashConfig = parseHashConfig(undefined, undefined, tgStartParam);
+  const currentHost = typeof location !== "undefined" ? location.hostname : "";
+  const currentPath = typeof location !== "undefined" ? location.pathname : "/telegram/app";
+  const isHostedStatic = currentHost.endsWith(".github.io");
   const mountBase =
     hashConfig.rid || isHostedStatic
       ? hashConfig.mount || "/telegram"
-      : location.pathname.replace(/\/(?:app)?\/?$/, "") || "/telegram";
+      : currentPath.replace(/\/(?:app)?\/?$/, "") || "/telegram";
 
   const state = {
     tg: null,
     token: "",
     remoteId: hashConfig.rid,
+    joinCode: hashConfig.joinCode,
+    isGuest: false,
     transportMode: hashConfig.rid || isHostedStatic ? "webrtc" : "direct",
     transport: null,
     ws: null,
@@ -51,6 +76,10 @@
     authRetried: false,
     currentTab: "viewPlayer",
     playbackBusy: false,
+    inForeground: true,
+    sendspinEnabled: true,
+    sendspinPlayer: null,
+    sendspinClientId: "",
   };
 
   const el = {};
@@ -61,6 +90,10 @@
       "connDot",
       "activePlayerName",
       "activePlayerState",
+      "guestBadge",
+      "btnListenHere",
+      "sendspinBanner",
+      "sendspinStatusText",
       "artImg",
       "artFallback",
       "trackTitle",
@@ -108,6 +141,7 @@
       "loginPass",
       "remoteIdInput",
       "remoteTokenInput",
+      "joinCodeInput",
       "authMessage",
       "toast",
     ].forEach(function (id) {
@@ -290,6 +324,150 @@
     }
   }
 
+  function deviceGet(key) {
+    return new Promise(function (resolve) {
+      const dev = state.tg && state.tg.DeviceStorage;
+      if (dev && typeof dev.getItem === "function") {
+        let settled = false;
+        const timer = setTimeout(function () {
+          if (!settled) {
+            settled = true;
+            resolve(window.localStorage.getItem(key) || "");
+          }
+        }, 800);
+        try {
+          dev.getItem(key, function (err, value) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(!err && typeof value === "string" && value ? value : window.localStorage.getItem(key) || "");
+          });
+          return;
+        } catch (_) {
+          clearTimeout(timer);
+        }
+      }
+      resolve(window.localStorage.getItem(key) || "");
+    });
+  }
+
+  function deviceSet(key, val) {
+    try {
+      window.localStorage.setItem(key, val);
+    } catch (_) {}
+    const dev = state.tg && state.tg.DeviceStorage;
+    if (dev && typeof dev.setItem === "function") {
+      try {
+        dev.setItem(key, val, function () {});
+      } catch (_) {}
+    }
+  }
+
+  async function getOrCreateSendspinClientId() {
+    if (state.sendspinClientId) return state.sendspinClientId;
+    let cid = (await deviceGet(SENDSPIN_CLIENT_KEY)).trim();
+    if (!cid) {
+      const rand = Math.floor(Math.random() * 0xffffffff)
+        .toString(16)
+        .padStart(8, "0");
+      cid = "ma-tg-" + rand;
+      deviceSet(SENDSPIN_CLIENT_KEY, cid);
+    }
+    state.sendspinClientId = cid;
+    return cid;
+  }
+
+  function updateSendspinUI(status) {
+    const active = status && status !== "idle";
+    if (el.btnListenHere) {
+      el.btnListenHere.classList.toggle("active", Boolean(active));
+    }
+    if (el.sendspinBanner) {
+      setVisible(el.sendspinBanner, Boolean(active));
+    }
+    if (el.sendspinStatusText && active) {
+      const labels = {
+        connecting: "Connecting in-app audio...",
+        connected: "Listening here · foreground only (ready)",
+        streaming: "Listening here · foreground audio playing",
+        paused: "Audio paused while Telegram is in background",
+      };
+      el.sendspinStatusText.textContent = labels[status] || "Listening here · foreground only";
+    }
+  }
+
+  async function detectSendspinAvailability() {
+    if (typeof document !== "undefined") {
+      const meta = document.querySelector('meta[name="ma-sendspin-enabled"]');
+      if (meta && meta.content === "false") {
+        state.sendspinEnabled = false;
+      }
+    }
+    if (state.transportMode === "webrtc" && state.transport && typeof state.transport.proxyFetch === "function") {
+      try {
+        const resp = await state.transport.proxyFetch("GET", mountBase + "/health", {});
+        if (resp && resp.ok) {
+          const info = resp.json();
+          if (typeof info.sendspin_enabled === "boolean") {
+            state.sendspinEnabled = info.sendspin_enabled;
+          }
+        }
+      } catch (_) {}
+    }
+    if (el.btnListenHere) {
+      setVisible(el.btnListenHere, Boolean(state.sendspinEnabled));
+    }
+  }
+
+  async function toggleSendspinPlayback() {
+    if (!state.sendspinEnabled) {
+      showToast("In-app Sendspin audio is disabled in settings.");
+      return;
+    }
+    if (!state.authenticated) {
+      showToast("Connect to Music Assistant first.", "error");
+      return;
+    }
+    if (state.sendspinPlayer && state.sendspinPlayer.active) {
+      state.sendspinPlayer.stop();
+      showToast("Stopped in-app audio");
+      return;
+    }
+    if (typeof window.MaSendspinPlayer !== "function") {
+      showToast("Sendspin audio module unavailable.", "error");
+      return;
+    }
+    const clientId = await getOrCreateSendspinClientId();
+    if (!state.sendspinPlayer) {
+      state.sendspinPlayer = new window.MaSendspinPlayer({
+        clientId: clientId,
+        name: "Telegram Mini App",
+        onStatusChange: updateSendspinUI,
+        onResumeNeeded: function () {
+          showToast("Tap Listen Here to resume audio");
+        },
+      });
+    }
+    state.sendspinPlayer.unlockAudioContext();
+    try {
+      if (state.transportMode === "webrtc") {
+        await state.sendspinPlayer.start({ mode: "webrtc", transport: state.transport });
+      } else {
+        const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
+        await state.sendspinPlayer.start({
+          mode: "direct",
+          wsUrl: wsProto + location.host + "/sendspin",
+          token: state.token,
+        });
+      }
+      state.selectedPlayerId = clientId;
+      storageSet(PLAYER_KEY, clientId);
+      showToast("In-app audio active (foreground only)", "success");
+    } catch (err) {
+      showToast((err && err.message) || "Failed to start in-app audio", "error");
+    }
+  }
+
   function formatTime(seconds) {
     if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
     const total = Math.floor(seconds);
@@ -431,6 +609,44 @@
     });
   }
 
+  async function exchangeJoinCode(code) {
+    const cleanCode = String(code || "").trim();
+    if (!cleanCode) return "";
+    let status = 0;
+    let data = {};
+    if (state.transportMode === "webrtc") {
+      if (!state.transport) throw new Error("WebRTC transport not connected");
+      const proxyResp = await state.transport.proxyFetch("POST", mountBase + "/party/join", {
+        "X-Telegram-Join-Code": cleanCode,
+      });
+      status = proxyResp.status;
+      try {
+        data = proxyResp.json();
+      } catch (_) {
+        data = {};
+      }
+    } else {
+      const resp = await fetch(mountBase + "/party/join", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Telegram-Join-Code": cleanCode,
+        },
+        body: JSON.stringify({ code: cleanCode }),
+      });
+      status = resp.status;
+      data = await resp.json().catch(function () {
+        return {};
+      });
+    }
+    if (status < 200 || status >= 300 || !data.token) {
+      throw new Error(data.error || "Party join failed (" + status + ")");
+    }
+    state.isGuest = data.role === "guest";
+    storageSet(TOKEN_KEY, data.token);
+    return data.token;
+  }
+
   async function exchangeInitData() {
     if (!state.tg || !state.tg.initData) return "";
     let status = 0;
@@ -468,6 +684,11 @@
   }
 
   async function ensureToken() {
+    if (state.joinCode) {
+      const code = state.joinCode;
+      state.joinCode = "";
+      return await exchangeJoinCode(code);
+    }
     const token = await storageGet(TOKEN_KEY);
     if (token) return token;
     if (state.tg && state.tg.initData) {
@@ -554,12 +775,16 @@
       return;
     }
     try {
-      await sendCommand("auth", { token: state.token });
+      const authResult = await sendCommand("auth", { token: state.token });
       state.authenticated = true;
       state.authRetried = false;
       state.reconnectDelay = 1000;
+      const role = authResult && authResult.user && authResult.user.role;
+      state.isGuest = state.isGuest || role === "guest";
+      if (el.guestBadge) setVisible(el.guestBadge, state.isGuest);
       setConnStatus("online");
       hideAuthOverlay();
+      detectSendspinAvailability();
       await refreshAllState();
     } catch (err) {
       state.authenticated = false;
@@ -1314,6 +1539,13 @@
       el.playerSheet.hidden = false;
     });
 
+    if (el.btnListenHere) {
+      el.btnListenHere.addEventListener("click", function () {
+        haptic("medium");
+        toggleSendspinPlayback();
+      });
+    }
+
     el.closePlayerSheet.addEventListener("click", function () {
       el.playerSheet.hidden = true;
     });
@@ -1490,6 +1722,25 @@
 
     el.loginForm.addEventListener("submit", async function (ev) {
       ev.preventDefault();
+      const enteredJoinCode = el.joinCodeInput ? el.joinCodeInput.value.trim() : "";
+      if (enteredJoinCode) {
+        state.joinCode = enteredJoinCode;
+        state.token = "";
+        if (state.transportMode === "webrtc") {
+          const rid = el.remoteIdInput ? el.remoteIdInput.value.trim() : "";
+          if (!rid && !state.remoteId) {
+            el.authMessage.textContent = "Remote ID is required (e.g. MA-XXXX-XXXX).";
+            return;
+          }
+          if (rid) {
+            state.remoteId = rid;
+            storageSet(REMOTE_ID_KEY, rid);
+          }
+        }
+        hideAuthOverlay();
+        await connectWebSocket();
+        return;
+      }
       if (state.transportMode === "webrtc") {
         const rid = el.remoteIdInput ? el.remoteIdInput.value.trim() : "";
         const manualToken = el.remoteTokenInput ? el.remoteTokenInput.value.trim() : "";
@@ -1546,7 +1797,7 @@
   function startElapsedTicker() {
     clearInterval(state.elapsedTimer);
     state.elapsedTimer = setInterval(function () {
-      if (state.draggingSeek || !state.authenticated) return;
+      if (!state.inForeground || state.draggingSeek || !state.authenticated) return;
       const queue = getActiveQueue();
       const player = getActivePlayer();
       const playbackState = getEffectivePlaybackState(queue, player);
@@ -1557,6 +1808,20 @@
         updateSeekUI(queue.elapsed_time, duration);
       }
     }, 1000);
+  }
+
+  function handleForegroundChange(isForeground) {
+    state.inForeground = Boolean(isForeground);
+    if (state.sendspinPlayer) {
+      state.sendspinPlayer.handleVisibilityChange(state.inForeground);
+    }
+    if (state.inForeground) {
+      if (!state.connected) {
+        connectWebSocket();
+      } else if (state.authenticated) {
+        refreshAllState().catch(function () {});
+      }
+    }
   }
 
   function initTelegramSDK() {
@@ -1573,21 +1838,33 @@
       }
       if (typeof tg.onEvent === "function") {
         tg.onEvent("activated", function () {
-          if (!state.connected) {
-            connectWebSocket();
-          } else if (state.authenticated) {
-            refreshAllState().catch(function () {});
-          }
+          handleForegroundChange(true);
+        });
+        tg.onEvent("deactivated", function () {
+          handleForegroundChange(false);
         });
       }
     }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", function () {
+        handleForegroundChange(document.visibilityState !== "hidden");
+      });
+    }
   }
 
-  document.addEventListener("DOMContentLoaded", function () {
-    cacheElements();
-    initTelegramSDK();
-    bindUIEvents();
-    startElapsedTicker();
-    connectWebSocket();
-  });
+  const globalTarget = typeof window !== "undefined" ? window : globalThis;
+  globalTarget.MaMiniAppHelpers = {
+    parseHashConfig: parseHashConfig,
+  };
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("DOMContentLoaded", function () {
+      cacheElements();
+      detectSendspinAvailability();
+      initTelegramSDK();
+      bindUIEvents();
+      startElapsedTicker();
+      connectWebSocket();
+    });
+  }
 })();

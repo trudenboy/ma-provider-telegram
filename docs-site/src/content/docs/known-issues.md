@@ -75,4 +75,4 @@ description: Common setup issues, Docker LAN audio streaming, Telegram Desktop W
 
 **Cause:** iOS `WKWebView` and Android WebView suspend `AudioContext` and background WebRTC channels when the app is not in the foreground and do not bridge `MediaSession` to lock-screen controls.
 
-**Fix:** Control playback on Music Assistant speakers directly (screen state has no effect), or watch [Roadmap](/ma-provider-telegram/features/roadmap/) for the planned `sendAudio` background chat fallback.
+**Fix:** Control playback on Music Assistant speakers directly (screen state has no effect), or use the in-app **Listen Here** Sendspin toggle while the Mini App stays open in the foreground. Per Music Assistant's Usage Policy, downloadable `sendAudio` track exports are not provided.

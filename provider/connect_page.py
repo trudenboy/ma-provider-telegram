@@ -206,6 +206,25 @@ CONNECT_PAGE_HTML = """<!DOCTYPE html>
         </div>
       </div>
     </section>
+
+    <section class="card">
+      <div class="header">
+        <h2>Party Mode (Guest Access)</h2>
+        <div class="btn-row">
+          <button type="button" class="primary" id="btnPartyStart">Start Party Code</button>
+          <button type="button" class="danger" id="btnPartyRevoke">Revoke Guests</button>
+        </div>
+      </div>
+      <p class="muted" id="partyStatusText">Checking Party Mode status...</p>
+      <div class="invite-box" id="partyBox" hidden>
+        <strong id="partyTitle">Active party code</strong>
+        <input type="text" id="partyInput" readonly />
+        <div class="btn-row">
+          <button type="button" id="btnCopyParty">Copy Guest Link</button>
+          <a class="btn" id="btnOpenParty" href="#" target="_blank" rel="noopener noreferrer" hidden>Open in Telegram</a>
+        </div>
+      </div>
+    </section>
   </div>
 
 <script>
@@ -333,6 +352,40 @@ CONNECT_PAGE_HTML = """<!DOCTYPE html>
       el("btnOpenUrl").href = currentMiniappUrl;
     }
     renderUsers(data.allowed_user_ids || []);
+    renderParty(Boolean(data.party_mode_enabled), data.party || {});
+  }
+
+  function renderParty(enabled, party) {
+    const statusEl = el("partyStatusText");
+    const btnStart = el("btnPartyStart");
+    const btnRevoke = el("btnPartyRevoke");
+    const box = el("partyBox");
+    if (!enabled) {
+      statusEl.textContent = "Party Mode is disabled. Enable it in Settings -> Plugins -> Telegram.";
+      btnStart.disabled = true;
+      btnRevoke.disabled = true;
+      box.hidden = true;
+      return;
+    }
+    btnStart.disabled = false;
+    btnRevoke.disabled = false;
+    if (party && party.active && party.code) {
+      statusEl.textContent = "Active guest join code: " + party.code;
+      const shareUrl = party.telegram_start_url || party.join_url || party.code;
+      el("partyTitle").textContent = "Guest join code: " + party.code;
+      el("partyInput").value = shareUrl;
+      const openBtn = el("btnOpenParty");
+      if (party.telegram_start_url) {
+        openBtn.href = party.telegram_start_url;
+        openBtn.hidden = false;
+      } else {
+        openBtn.hidden = true;
+      }
+      box.hidden = false;
+    } else {
+      statusEl.textContent = "Party Mode enabled. Click Start Party Code to create a guest link.";
+      box.hidden = true;
+    }
   }
 
   async function loadStatus() {
@@ -408,6 +461,37 @@ CONNECT_PAGE_HTML = """<!DOCTYPE html>
   el("btnCopyInvite").addEventListener("click", function () {
     copyValue(el("inviteInput").value, el("inviteInput"));
   });
+  el("btnPartyStart").addEventListener("click", async function () {
+    const btn = el("btnPartyStart");
+    btn.disabled = true;
+    try {
+      const res = await api("api/party/start", "POST", {});
+      renderParty(true, res);
+      showNotice("Party Mode guest code active: " + (res.code || ""));
+    } catch (err) {
+      showNotice("Party Mode error: " + err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  el("btnPartyRevoke").addEventListener("click", async function () {
+    const btn = el("btnPartyRevoke");
+    btn.disabled = true;
+    try {
+      const res = await api("api/party/revoke", "POST", {});
+      renderParty(true, { active: false });
+      showNotice(
+        "Revoked " + (res.codes_revoked || 0) + " code(s) and " + (res.tokens_revoked || 0) + " guest session(s)."
+      );
+    } catch (err) {
+      showNotice("Revoke error: " + err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  el("btnCopyParty").addEventListener("click", function () {
+    copyValue(el("partyInput").value, el("partyInput"));
+  });
 
   loadStatus();
 })();
@@ -466,11 +550,24 @@ async def handle_connect_page_request(
             headers=NO_STORE_HEADERS,
         )
 
-    post_routes = {"api/diagnostics", "api/invite", "api/users/remove", "api/sync-bot"}
+    post_routes = {
+        "api/diagnostics",
+        "api/invite",
+        "api/users/remove",
+        "api/sync-bot",
+        "api/party/start",
+        "api/party/revoke",
+    }
     if clean_path == "api/status":
         if request.method != "GET":
             return _method_not_allowed("GET")
-        return web.json_response(provider.get_status_snapshot(), headers=NO_STORE_HEADERS)
+        snapshot = provider.get_status_snapshot()
+        snapshot["party"] = (
+            await provider.get_party_status()
+            if provider.is_party_mode_enabled()
+            else {"active": False, "code": ""}
+        )
+        return web.json_response(snapshot, headers=NO_STORE_HEADERS)
 
     if clean_path not in post_routes:
         return web.Response(status=404, text="Not found", headers=NO_STORE_HEADERS)
@@ -490,5 +587,15 @@ async def handle_connect_page_request(
         )
     if clean_path == "api/users/remove":
         return await _handle_remove_user_request(provider, request)
+    if clean_path == "api/party/start":
+        if not provider.is_party_mode_enabled():
+            return web.json_response(
+                {"error": "Party Mode is disabled in provider settings"},
+                status=403,
+                headers=NO_STORE_HEADERS,
+            )
+        return web.json_response(await provider.create_party_session(), headers=NO_STORE_HEADERS)
+    if clean_path == "api/party/revoke":
+        return web.json_response(await provider.revoke_party_session(), headers=NO_STORE_HEADERS)
     ok = await provider.sync_bot_profile()
     return web.json_response({"ok": ok}, headers=NO_STORE_HEADERS)

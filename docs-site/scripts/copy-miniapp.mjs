@@ -13,7 +13,7 @@ mkdirSync(outDir, { recursive: true });
 let html = readFileSync(resolve(srcDir, "index.html"), "utf8");
 html = html.replace("./telegram-web-app.js", "https://telegram.org/js/telegram-web-app.js");
 
-for (const filename of ["app.css", "webrtc.js", "app.js"]) {
+for (const filename of ["app.css", "webrtc.js", "sendspin.js", "app.js"]) {
   const content = readFileSync(resolve(srcDir, filename), "utf8");
   const hash = createHash("sha256").update(content).digest("hex").slice(0, 10);
   writeFileSync(resolve(outDir, filename), content, "utf8");

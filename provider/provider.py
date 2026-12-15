@@ -13,19 +13,26 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from aiohttp import web
-from music_assistant_models.enums import MediaType, PlaybackState, QueueOption
 from music_assistant_models.errors import MusicAssistantError, SetupFailedError
 
 from music_assistant.models.plugin import PluginProvider
 
-from .auth_bridge import TelegramAuthError, exchange_init_data_for_token
+from .auth_bridge import (
+    TelegramAuthError,
+    exchange_init_data_for_token,
+    exchange_join_code_for_token,
+)
 from .bot_api import TelegramAPIError, TelegramBotClient
+from .chat import TelegramChatHandler
 from .config import build_config_entries
 from .connect_page import handle_connect_page_request
 from .constants import (
     CONF_ALLOWED_USER_IDS,
     CONF_BOT_TOKEN,
     CONF_CONNECTION_MODE,
+    CONF_ENABLE_PARTY_MODE,
+    CONF_ENABLE_SENDSPIN,
+    CONF_ENABLE_WIDGETS,
     CONF_MINIAPP_URL,
     CONF_MOUNT_PATH,
     CONF_POLL_TIMEOUT,
@@ -35,6 +42,7 @@ from .constants import (
     DEFAULT_MOUNT_PATH,
     DEFAULT_POLL_TIMEOUT,
     HEADER_TELEGRAM_INIT_DATA,
+    HEADER_TELEGRAM_JOIN_CODE,
     INVITE_START_PREFIX,
     INVITE_TTL_SECONDS,
     diagnose_publish_ip,
@@ -45,6 +53,8 @@ from .constants import (
     remove_allowed_user_id,
     resolve_miniapp_url,
 )
+from .party import PartySessionManager
+from .widgets import NowPlayingWidgetManager
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -57,6 +67,7 @@ MINIAPP_INDEX_PATH = MINIAPP_DIR / "index.html"
 MINIAPP_ASSETS: dict[str, tuple[str, str]] = {
     "/app.css": ("app.css", "text/css"),
     "/webrtc.js": ("webrtc.js", "application/javascript"),
+    "/sendspin.js": ("sendspin.js", "application/javascript"),
     "/app.js": ("app.js", "application/javascript"),
 }
 TELEGRAM_WEBAPP_JS_URL = "https://telegram.org/js/telegram-web-app.js"
@@ -102,8 +113,29 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
     _miniapp_assets: dict[str, tuple[str, str]] | None = None
     _telegram_js: str | None = None
     _pending_invites: dict[str, float]
-    _chat_players: dict[int, str]
-    _chat_search_cache: dict[int, list[dict[str, str]]]
+    _chat_handler: TelegramChatHandler
+    _party_manager: PartySessionManager
+    _widget_manager: NowPlayingWidgetManager
+
+    @property
+    def bot_client(self) -> TelegramBotClient | None:
+        """Return the active ``TelegramBotClient`` instance if initialized."""
+        return self._bot_client
+
+    @property
+    def bot_username(self) -> str | None:
+        """Return the verified Telegram bot username without leading ``@``."""
+        return self._bot_username
+
+    @property
+    def chat_handler(self) -> TelegramChatHandler:
+        """Return the active chat command and callback handler."""
+        return self._chat_handler
+
+    @property
+    def widget_manager(self) -> NowPlayingWidgetManager:
+        """Return the active Bot API 10.4 Now Playing widget manager."""
+        return self._widget_manager
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Return Config entries to configure this provider."""
@@ -158,6 +190,11 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
             loaded_assets[route_suffix] = (asset_text, content_type)
             asset_hash = hashlib.sha256(asset_text.encode("utf-8")).hexdigest()[:10]
             miniapp_html = miniapp_html.replace(f"./{filename}", f"./{filename}?v={asset_hash}")
+        sendspin_flag = "true" if self.is_sendspin_enabled() else "false"
+        miniapp_html = miniapp_html.replace(
+            '<meta name="ma-sendspin-enabled" content="true" />',
+            f'<meta name="ma-sendspin-enabled" content="{sendspin_flag}" />',
+        )
         self._miniapp_html = miniapp_html
         self._miniapp_assets = loaded_assets
         self._unregister_routes = self.mass.webserver.register_dynamic_route(
@@ -166,8 +203,11 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
             method="*",
         )
         self._pending_invites = {}
-        self._chat_players = {}
-        self._chat_search_cache = {}
+        self._chat_handler = TelegramChatHandler()
+        self._party_manager = PartySessionManager()
+        self._widget_manager = NowPlayingWidgetManager()
+        if self.is_widgets_enabled():
+            self._widget_manager.start(self)
         self._poll_task = self.mass.create_task(self._run_polling_loop())
         await self.sync_bot_profile()
         LOGGER.info(
@@ -195,8 +235,10 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         self._miniapp_assets = None
         self._telegram_js = None
         self._pending_invites = {}
-        self._chat_players = {}
-        self._chat_search_cache = {}
+        if hasattr(self, "_chat_handler"):
+            self._chat_handler.reset()
+        if hasattr(self, "_widget_manager"):
+            self._widget_manager.stop()
 
     async def handle_page_request(self, request: web.Request, path: str) -> web.StreamResponse:
         """Serve the ``Telegram Connect`` provider page UI and management API."""
@@ -219,6 +261,9 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
             "remote_id": remote_id,
             "remote_connected": remote_connected,
             "publish_ip": publish_ip,
+            "party_mode_enabled": self.is_party_mode_enabled(),
+            "widgets_enabled": self.is_widgets_enabled(),
+            "sendspin_enabled": self.is_sendspin_enabled(),
         }
 
     def create_invite_link(self) -> tuple[str, int]:
@@ -246,10 +291,12 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         commands = [
             {"command": "start", "description": "Open Music Assistant"},
             {"command": "now", "description": "Now playing & inline controls"},
+            {"command": "widget", "description": "Live Now Playing HTML widget"},
             {"command": "players", "description": "Select active player"},
             {"command": "search", "description": "Search and play music"},
             {"command": "status", "description": "Show bridge status"},
             {"command": "invite", "description": "Create 1-click user invite link"},
+            {"command": "party", "description": "Manage Party Mode guest access"},
         ]
         _, miniapp_url = self._resolve_effective_miniapp()
         menu_button: dict[str, Any] = (
@@ -340,11 +387,78 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         all_ok = all(item["status"] == "ok" for item in checks)
         return {"ok": all_ok, "checks": checks}
 
-    def _is_user_allowed(self, user_id: int | None) -> bool:
+    def is_user_allowed(self, user_id: int | None) -> bool:
         """Check whether a Telegram user ID is authorized (fail-closed)."""
         if user_id is None or not self._allowed_user_ids:
             return False
         return user_id in self._allowed_user_ids
+
+    def consume_invite_if_valid(self, code: str, user_id: int) -> bool:
+        """Consume a valid single-use invite code and persist the new user ID."""
+        self._prune_expired_invites()
+        expires_at = self._pending_invites.pop(code, None)
+        if expires_at is None or user_id <= 0:
+            return False
+        updated_csv = merge_allowed_user_ids(self._allowed_user_ids_csv(), user_id)
+        self._allowed_user_ids = parse_allowed_user_ids(updated_csv)
+        self._persist_allowed_user_ids(updated_csv)
+        return True
+
+    def resolve_effective_miniapp(self) -> tuple[str, str]:
+        """Resolve effective ``(connection_mode, miniapp_url)`` from config and MA webserver."""
+        return self._resolve_effective_miniapp()
+
+    def is_party_mode_enabled(self) -> bool:
+        """Return whether Party Mode guest access is enabled in provider config."""
+        return bool(self.get_config_value(CONF_ENABLE_PARTY_MODE, False))
+
+    def is_widgets_enabled(self) -> bool:
+        """Return whether Bot API 10.4 HTML Widgets are enabled in provider config."""
+        return bool(self.get_config_value(CONF_ENABLE_WIDGETS, True))
+
+    def is_sendspin_enabled(self) -> bool:
+        """Return whether in-app foreground Sendspin streaming is enabled."""
+        return bool(self.get_config_value(CONF_ENABLE_SENDSPIN, True))
+
+    async def create_party_session(self) -> dict[str, Any]:
+        """Create or retrieve an active Party Mode join code and guest links."""
+        if not hasattr(self, "_party_manager"):
+            self._party_manager = PartySessionManager()
+        _, miniapp_url = self._resolve_effective_miniapp()
+        return await self._party_manager.create_party_session(
+            self.mass,
+            bot_username=self._bot_username,
+            miniapp_url=miniapp_url,
+        )
+
+    async def get_party_status(self) -> dict[str, Any]:
+        """Return current Party Mode session status and links."""
+        if not hasattr(self, "_party_manager"):
+            self._party_manager = PartySessionManager()
+        _, miniapp_url = self._resolve_effective_miniapp()
+        return await self._party_manager.get_party_status(
+            self.mass,
+            bot_username=self._bot_username,
+            miniapp_url=miniapp_url,
+        )
+
+    async def is_party_code_valid(self, code: str) -> bool:
+        """Return True if Party Mode is enabled and ``code`` is an active guest join code."""
+        if not self.is_party_mode_enabled():
+            return False
+        if not hasattr(self, "_party_manager"):
+            self._party_manager = PartySessionManager()
+        return await self._party_manager.is_party_code_valid(self.mass, code)
+
+    async def revoke_party_session(self) -> dict[str, int]:
+        """Revoke active Party Mode join codes and guest access tokens."""
+        if not hasattr(self, "_party_manager"):
+            self._party_manager = PartySessionManager()
+        return await self._party_manager.revoke_party_session(self.mass)
+
+    def _is_user_allowed(self, user_id: int | None) -> bool:
+        """Check whether a Telegram user ID is authorized (fail-closed)."""
+        return self.is_user_allowed(user_id)
 
     async def _handle_http_request(self, request: web.Request) -> web.StreamResponse:
         """Serve the Mini App shell, auth bridge, WebApp SDK script, and health check."""
@@ -357,6 +471,14 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
                     headers={"Allow": "POST"},
                 )
             return await self._handle_auth_request(request)
+        if rel_path == "/party/join":
+            if request.method != "POST":
+                return web.Response(
+                    status=405,
+                    text="Method Not Allowed",
+                    headers={"Allow": "POST"},
+                )
+            return await self._handle_party_join_request(request)
 
         if request.method not in ("GET", "HEAD"):
             return web.Response(
@@ -383,6 +505,9 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
                     "allowlist_configured": bool(self._allowed_user_ids),
                     "connection_mode": resolved_mode,
                     "miniapp_configured": bool(resolved_url),
+                    "party_mode_enabled": self.is_party_mode_enabled(),
+                    "widgets_enabled": self.is_widgets_enabled(),
+                    "sendspin_enabled": self.is_sendspin_enabled(),
                 }
             )
         if rel_path == "/telegram-web-app.js":
@@ -438,6 +563,45 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
                 bot_token=self._bot_token,
                 allowed_user_ids=self._allowed_user_ids,
             )
+        except TelegramAuthError as err:
+            return web.json_response(
+                {"error": err.message},
+                status=err.status,
+                headers={"Cache-Control": "no-store"},
+            )
+        return web.json_response(payload, headers={"Cache-Control": "no-store"})
+
+    async def _handle_party_join_request(self, request: web.Request) -> web.StreamResponse:
+        """Exchange a Party Mode ``join_code`` for a scoped ``GUEST`` Music Assistant JWT."""
+        if not self.is_party_mode_enabled():
+            return web.json_response(
+                {"error": "Party Mode is disabled"},
+                status=403,
+                headers={"Cache-Control": "no-store"},
+            )
+        header_code = request.headers.get(HEADER_TELEGRAM_JOIN_CODE, "").strip()
+        if header_code:
+            join_code: Any = header_code
+        else:
+            try:
+                body: Any = await request.json()
+            except ValueError, aiohttp.ContentTypeError:
+                return web.json_response(
+                    {"error": "Invalid JSON body"},
+                    status=400,
+                    headers={"Cache-Control": "no-store"},
+                )
+            join_code = body.get("code") if isinstance(body, dict) else None
+
+        if not isinstance(join_code, str) or not join_code.strip():
+            return web.json_response(
+                {"error": "join code is required"},
+                status=400,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        try:
+            payload = await exchange_join_code_for_token(self.mass, join_code=join_code)
         except TelegramAuthError as err:
             return web.json_response(
                 {"error": err.message},
@@ -522,332 +686,17 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
 
         callback_query = update.get("callback_query")
         if isinstance(callback_query, dict):
-            await self._handle_callback_query(callback_query)
+            await self._chat_handler.handle_callback_query(self, callback_query)
+            return
+
+        widget_query = update.get("widget_query")
+        if isinstance(widget_query, dict):
+            await self._widget_manager.handle_widget_query(self, widget_query)
             return
 
         message = update.get("message")
-        if not isinstance(message, dict):
-            return
-
-        sender = message.get("from")
-        sender_id = sender.get("id") if isinstance(sender, dict) else None
-        chat = message.get("chat")
-        chat_id = chat.get("id") if isinstance(chat, dict) else None
-        if not isinstance(sender_id, int) or not isinstance(chat_id, int):
-            return
-
-        text = str(message.get("text") or "").strip()
-        parts = text.split(maxsplit=1) if text else []
-        command = parts[0].split("@", maxsplit=1)[0].lower() if parts else ""
-        arg = parts[1].strip() if len(parts) > 1 else ""
-
-        if command == "/start" and arg.startswith(INVITE_START_PREFIX):
-            if self._consume_invite_if_valid(arg, sender_id):
-                await self._send_start_message(chat_id, welcomed=True)
-                return
-            if not self._is_user_allowed(sender_id):
-                LOGGER.debug("Ignoring expired/invalid invite from user %s", sender_id)
-                return
-
-        if not self._is_user_allowed(sender_id):
-            LOGGER.debug("Ignoring Telegram update from unauthorized user %s", sender_id)
-            return
-
-        await self._handle_chat_command(chat_id, command, arg)
-
-    async def _handle_chat_command(self, chat_id: int, command: str, arg: str) -> None:
-        """Execute an authorized slash command from a Telegram chat."""
-        if self._bot_client is None:
-            return
-        if command == "/start":
-            await self._send_start_message(chat_id, welcomed=False)
-        elif command == "/status":
-            players = self.mass.players.all_players()
-            mode, _ = self._resolve_effective_miniapp()
-            await self._bot_client.send_message(
-                chat_id,
-                f"Connected to Music Assistant (@{self._bot_username or 'bot'}). Mode: {mode}. Players: {len(players)}.",
-            )
-        elif command == "/now":
-            await self._send_now_playing(chat_id)
-        elif command == "/players":
-            await self._send_players_list(chat_id)
-        elif command == "/search":
-            await self._send_search_results(chat_id, arg)
-        elif command == "/invite":
-            try:
-                invite_url, ttl = self.create_invite_link()
-            except ValueError as err:
-                await self._bot_client.send_message(chat_id, str(err))
-                return
-            await self._bot_client.send_message(
-                chat_id,
-                f"Single-use invite link (valid {ttl // 60} min):\n{invite_url}",
-            )
-
-    async def _handle_callback_query(self, callback_query: dict[str, Any]) -> None:
-        """Handle inline keyboard actions for player selection, transport, and search."""
-        if self._bot_client is None:
-            return
-        query_id = callback_query.get("id")
-        sender = callback_query.get("from")
-        sender_id = sender.get("id") if isinstance(sender, dict) else None
-        if not isinstance(sender_id, int) or not self._is_user_allowed(sender_id):
-            LOGGER.debug("Ignoring callback_query from unauthorized user %s", sender_id)
-            return
-
-        message = callback_query.get("message")
-        chat = message.get("chat") if isinstance(message, dict) else None
-        chat_id = chat.get("id") if isinstance(chat, dict) else None
-        message_id = message.get("message_id") if isinstance(message, dict) else None
-        data = str(callback_query.get("data") or "")
-        ack_text = "OK"
-
-        try:
-            if data.startswith("pl:") and isinstance(chat_id, int):
-                ack_text = await self._handle_player_select_callback(chat_id, message_id, data[3:])
-            elif data.startswith("ctl:") and isinstance(chat_id, int):
-                ack_text = await self._handle_control_callback(chat_id, message_id, data[4:])
-            elif data.startswith(("play:", "add:")) and isinstance(chat_id, int):
-                ack_text = await self._handle_media_callback(chat_id, data)
-        except MusicAssistantError as err:
-            ack_text = f"Error: {err}"
-        finally:
-            if isinstance(query_id, str) and query_id:
-                with contextlib.suppress(TelegramAPIError, aiohttp.ClientError, TimeoutError):
-                    await self._bot_client.answer_callback_query(query_id, text=ack_text[:180])
-
-    async def _handle_player_select_callback(
-        self, chat_id: int, message_id: Any, player_id: str
-    ) -> str:
-        """Select a target player from inline ``pl:`` buttons."""
-        self._chat_players[chat_id] = player_id
-        player = self._resolve_chat_player(chat_id)
-        pname = getattr(player, "display_name", None) or getattr(player, "name", None) or player_id
-        if self._bot_client is not None and isinstance(message_id, int):
-            await self._bot_client.edit_message_text(
-                chat_id,
-                message_id,
-                self._format_now_playing(player),
-                reply_markup=self._build_now_playing_keyboard(player),
-            )
-        return f"Selected {pname}"
-
-    async def _handle_control_callback(self, chat_id: int, message_id: Any, action: str) -> str:
-        """Execute a ``ctl:`` transport/volume button and refresh the ``/now`` message."""
-        player = self._resolve_chat_player(chat_id)
-        if player is None:
-            return "No player available"
-        ack_text = await self._run_player_control(player.player_id, action)
-        refreshed = self._resolve_chat_player(chat_id)
-        if self._bot_client is not None and isinstance(message_id, int) and refreshed is not None:
-            with contextlib.suppress(TelegramAPIError):
-                await self._bot_client.edit_message_text(
-                    chat_id,
-                    message_id,
-                    self._format_now_playing(refreshed),
-                    reply_markup=self._build_now_playing_keyboard(refreshed),
-                )
-        return ack_text
-
-    async def _handle_media_callback(self, chat_id: int, data: str) -> str:
-        """Start or enqueue a track from cached ``/search`` results."""
-        is_add = data.startswith("add:")
-        raw_idx = data[4:] if is_add else data[5:]
-        cached = self._chat_search_cache.get(chat_id, [])
-        player = self._resolve_chat_player(chat_id)
-        if not raw_idx.isdigit() or int(raw_idx) >= len(cached) or player is None:
-            return "Search expired or no player selected"
-        track = cached[int(raw_idx)]
-        option = QueueOption.ADD if is_add else QueueOption.PLAY
-        await self.mass.player_queues.play_media(
-            queue_id=player.player_id,
-            media=track["uri"],
-            option=option,
-        )
-        return f"Queued: {track['name']}" if is_add else f"Playing: {track['name']}"
-
-    async def _run_player_control(self, player_id: str, action: str) -> str:
-        """Dispatch a transport or volume command on ``self.mass.players``."""
-        if action == "prev":
-            await self.mass.players.cmd_previous_track(player_id)
-            return "Previous track"
-        if action == "play_pause":
-            await self.mass.players.cmd_play_pause(player_id)
-            return "Toggled play/pause"
-        if action == "next":
-            await self.mass.players.cmd_next_track(player_id)
-            return "Next track"
-        if action == "vol_down":
-            await self.mass.players.cmd_volume_down(player_id)
-            return "Volume down"
-        if action == "vol_up":
-            await self.mass.players.cmd_volume_up(player_id)
-            return "Volume up"
-        return "Refreshed"
-
-    async def _send_start_message(self, chat_id: int, *, welcomed: bool) -> None:
-        """Send welcome message with Mini App WebApp button when HTTPS is configured."""
-        if self._bot_client is None:
-            return
-        _, miniapp_url = self._resolve_effective_miniapp()
-        reply_markup: dict[str, Any] | None = None
-        if miniapp_url.startswith("https://"):
-            reply_markup = {
-                "inline_keyboard": [
-                    [
-                        {
-                            "text": "Open Music Assistant",
-                            "web_app": {"url": miniapp_url},
-                        }
-                    ]
-                ]
-            }
-        text = (
-            "Paired with Music Assistant! Use /now, /players, /search, or /status."
-            if welcomed
-            else "Music Assistant Telegram bridge is active. Use /status, /now, /players, or /search."
-        )
-        await self._bot_client.send_message(chat_id, text, reply_markup=reply_markup)
-
-    async def _send_now_playing(self, chat_id: int) -> None:
-        """Send Now Playing summary with inline transport and volume buttons."""
-        if self._bot_client is None:
-            return
-        player = self._resolve_chat_player(chat_id)
-        if player is None:
-            await self._bot_client.send_message(chat_id, "No Music Assistant players available.")
-            return
-        await self._bot_client.send_message(
-            chat_id,
-            self._format_now_playing(player),
-            reply_markup=self._build_now_playing_keyboard(player),
-        )
-
-    async def _send_players_list(self, chat_id: int) -> None:
-        """Send inline keyboard listing available Music Assistant players."""
-        if self._bot_client is None:
-            return
-        players = [p for p in self.mass.players.all_players() if getattr(p, "available", True)]
-        if not players:
-            await self._bot_client.send_message(chat_id, "No Music Assistant players available.")
-            return
-        selected = self._chat_players.get(chat_id)
-        rows = []
-        for player in players[:12]:
-            name = str(
-                getattr(player, "display_name", None)
-                or getattr(player, "name", None)
-                or player.player_id
-            )
-            prefix = "✓ " if player.player_id == selected else ""
-            rows.append([{"text": f"{prefix}{name}", "callback_data": f"pl:{player.player_id}"}])
-        await self._bot_client.send_message(
-            chat_id,
-            "Select target player:",
-            reply_markup={"inline_keyboard": rows},
-        )
-
-    async def _send_search_results(self, chat_id: int, query: str) -> None:
-        """Search tracks in MA and present inline Play / Queue buttons."""
-        if self._bot_client is None:
-            return
-        if not query:
-            await self._bot_client.send_message(chat_id, "Usage: /search <track or artist>")
-            return
-        try:
-            results = await self.mass.music.search(query, media_types=[MediaType.TRACK], limit=5)
-        except MusicAssistantError as err:
-            await self._bot_client.send_message(chat_id, f"Search failed: {err}")
-            return
-        tracks = list(getattr(results, "tracks", []) or [])[:5]
-        if not tracks:
-            await self._bot_client.send_message(chat_id, f"No tracks found for: {query}")
-            return
-
-        cached: list[dict[str, str]] = []
-        lines: list[str] = [f"Results for '{query}':"]
-        buttons: list[list[dict[str, str]]] = []
-        for idx, track in enumerate(tracks):
-            uri = str(getattr(track, "uri", "") or "")
-            name = str(getattr(track, "name", "Untitled") or "Untitled")
-            artists = ", ".join(
-                str(getattr(a, "name", ""))
-                for a in (getattr(track, "artists", None) or [])
-                if getattr(a, "name", None)
-            )
-            cached.append({"uri": uri, "name": name, "artist": artists})
-            label = f"{idx + 1}. {name}" + (f" — {artists}" if artists else "")
-            lines.append(label)
-            buttons.append(
-                [
-                    {"text": f"▶ {idx + 1}", "callback_data": f"play:{idx}"},
-                    {"text": f"+ {idx + 1}", "callback_data": f"add:{idx}"},
-                ]
-            )
-        self._chat_search_cache[chat_id] = cached
-        await self._bot_client.send_message(
-            chat_id,
-            "\n".join(lines),
-            reply_markup={"inline_keyboard": buttons},
-        )
-
-    def _resolve_chat_player(self, chat_id: int) -> Any | None:
-        """Return the chat's selected player, or fall back to playing/first available."""
-        players = list(self.mass.players.all_players())
-        if not players:
-            return None
-        chosen_id = self._chat_players.get(chat_id)
-        if chosen_id:
-            for player in players:
-                if player.player_id == chosen_id:
-                    return player
-        for player in players:
-            if getattr(player, "playback_state", None) == PlaybackState.PLAYING:
-                return player
-        return players[0]
-
-    def _format_now_playing(self, player: Any | None) -> str:
-        """Render a concise plain-text Now Playing summary for Telegram chat."""
-        if player is None:
-            return "No active player."
-        name = str(
-            getattr(player, "display_name", None)
-            or getattr(player, "name", None)
-            or player.player_id
-        )
-        raw_state = getattr(player, "playback_state", None)
-        state_str = (
-            raw_state.value if isinstance(raw_state, PlaybackState) else str(raw_state or "idle")
-        )
-        media = getattr(player, "current_media", None)
-        title = str(
-            getattr(media, "title", None) or getattr(media, "name", None) or "Nothing playing"
-        )
-        artist = str(getattr(media, "artist", None) or "")
-        vol = getattr(player, "volume_level", None)
-        vol_part = f" · Vol {round(vol)}%" if isinstance(vol, (int, float)) else ""
-        track_line = f"{title} — {artist}" if artist else title
-        return f"🔊 {name} ({state_str}{vol_part})\n🎵 {track_line}"
-
-    def _build_now_playing_keyboard(self, player: Any | None) -> dict[str, Any] | None:
-        """Build inline control buttons for ``/now`` messages."""
-        if player is None:
-            return None
-        return {
-            "inline_keyboard": [
-                [
-                    {"text": "⏮", "callback_data": "ctl:prev"},
-                    {"text": "⏯", "callback_data": "ctl:play_pause"},
-                    {"text": "⏭", "callback_data": "ctl:next"},
-                ],
-                [
-                    {"text": "🔉", "callback_data": "ctl:vol_down"},
-                    {"text": "🔊", "callback_data": "ctl:vol_up"},
-                    {"text": "🔄", "callback_data": "ctl:refresh"},
-                ],
-            ]
-        }
+        if isinstance(message, dict):
+            await self._chat_handler.handle_message(self, message)
 
     def _prune_expired_invites(self) -> None:
         """Remove expired 1-click invite codes from memory."""
@@ -855,17 +704,6 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         expired = [code for code, exp in self._pending_invites.items() if exp <= now]
         for code in expired:
             del self._pending_invites[code]
-
-    def _consume_invite_if_valid(self, code: str, user_id: int) -> bool:
-        """Consume a valid single-use invite code and persist the new user ID."""
-        self._prune_expired_invites()
-        expires_at = self._pending_invites.pop(code, None)
-        if expires_at is None or user_id <= 0:
-            return False
-        updated_csv = merge_allowed_user_ids(self._allowed_user_ids_csv(), user_id)
-        self._allowed_user_ids = parse_allowed_user_ids(updated_csv)
-        self._persist_allowed_user_ids(updated_csv)
-        return True
 
     def _allowed_user_ids_csv(self) -> str:
         """Serialize current authorized user IDs as normalized CSV."""

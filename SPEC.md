@@ -1,6 +1,6 @@
 # `ma-provider-telegram` Architectural Specification (Variant C)
 
-- **Status:** Initialized scaffold (`v0.1.0`)
+- **Status:** Stable (`v1.0.0` — Phases 1–4 implemented)
 - **Target Platform:** Music Assistant `2.11+` (`PluginProvider`, `API_SCHEMA_VERSION = 99`) & Telegram Bot API `8.0`–`10.5`
 - **Repository:** `trudenboy/ma-provider-telegram` (`community_catalog: true`)
 
@@ -17,7 +17,8 @@
 4. **Foreground In-App Listening:** Stream audio to the active Mini App window via MA's Sendspin protocol (`sendspin` over WebRTC or `wss://<host>/sendspin`).
 
 ### Explicit Non-Goal (Platform Constraint)
-* Replacing a native mobile music player for **background / lock-screen streaming on iOS/Android** inside the TMA WebView. Mobile OSes suspend `AudioContext` and WebRTC data channels when Telegram is backgrounded or locked, and Telegram WebView does not bridge `navigator.mediaSession` to OS lock-screen/Bluetooth controls. For phone-in-pocket playback, the provider offers an optional native `sendAudio` fallback played by Telegram's native audio player.
+* Replacing a native mobile music player for **background / lock-screen streaming on iOS/Android** inside the TMA WebView. Mobile OSes suspend `AudioContext` and WebRTC data channels when Telegram is backgrounded or locked, and Telegram WebView does not bridge `navigator.mediaSession` to OS lock-screen/Bluetooth controls.
+* Exporting or sending downloadable audio files (`sendAudio`) from music providers — per Music Assistant's Usage Policy, the provider never writes or exports decoded provider audio as downloadable files; in-app listening uses foreground-only Sendspin streaming.
 
 ---
 
@@ -88,23 +89,22 @@
 
 ## 4. Phased Implementation Roadmap
 
-### Phase 1 — Foundation & Bot Scaffold (`v0.1.0`, current)
+### Phase 1 — Foundation & Bot Scaffold (`v0.1.0`)
 * `ma-provider-tools` registry integration (`community_catalog: true`, Python `3.14`).
 * `TelegramProvider` (`PluginProvider`) lifecycle (`handle_async_init`, `unload`, `get_config_entries` + de-literalized `strings.json`).
 * `TelegramBotClient` (long-polling `getUpdates`, `getMe`, `sendMessage`, Bot API 10.4 `sendWidget` / `editMessageWidgetData` / `answerWidgetQuery`) + `validate_webapp_init_data`.
 * Fail-closed `allowed_user_ids` enforcement and `/start`, `/status` baseline commands.
 * Dynamic webserver endpoints (`/telegram/health`, `/telegram/app`) serving the Mini App shell (`provider/miniapp/index.html`).
 
-### Phase 2 — Mini App Remote Control & Dual Transport
-* Implement `ma-api` WebSocket + WebRTC (`Remote ID`) transport client in Mini App.
-* Implement QR / `join_code` + `SecureStorage` auth flow and `http_proxy` / `/imageproxy` artwork loader.
-* Add players list, active queue management, library search/browse, and playback/volume/grouping controls.
+### Phase 2 — Mini App Remote Control, Onboarding & Dual Transport (`v0.2.0`)
+* Implement `ma-api` WebSocket + WebRTC (`Remote ID` + binary `http_proxy`) transport client in Mini App.
+* Implement 1-click Telegram pairing (`setup_flow.py`), `initData` HMAC-SHA256 auth bridge (`auth_bridge.py`), `SecureStorage` token caching, and `http_proxy` / `/imageproxy` artwork loader.
+* Add players list, active queue management, library search/browse, playback/volume/grouping controls, and the **Telegram Connect** management page (`connect_page.py`).
 
-### Phase 3 — In-App Sendspin Audio & Lifecycle Hardening
-* Integrate `sendspin-js` (`sendspin` DataChannel / `wss://<host>/sendspin`) with explicit user-gesture unlock and foreground status indicator.
-* Handle `activated` / `deactivated` state resync and `AudioContext` recovery on iOS `WKWebView` and Android WebView.
+### Phase 3 — In-App Sendspin Audio & Lifecycle Hardening (`v1.0.0`)
+* Integrate lightweight browser Sendspin v1 player (`sendspin.js` over `sendspin` DataChannel / `wss://<host>/sendspin`) with explicit user-gesture unlock and foreground status indicator (`enable_sendspin`).
+* Handle `activated` / `deactivated` and `visibilitychange` state resync and `AudioContext` recovery on iOS `WKWebView` and Android WebView.
 
-### Phase 4 — Bot API 10.4 HTML Widgets, Party Mode & `sendAudio`
-* Build compact Now Playing HTML Widget template + debounced state publisher (`editMessageWidgetData`) + `widget_query` action dispatcher.
-* Integrate MA `join_codes` / `guest_access` flow for Party Mode and Bot API 10.0 Guest Mode (`@bot` inline/group requests).
-* Add optional `sendAudio` track delivery (within Telegram Bot API file-size limits) for lock-screen mobile playback.
+### Phase 4 — Bot API 10.4 HTML Widgets & Party Mode (`v1.0.0`)
+* Build compact Now Playing HTML Widget template (`widgets.py`) + debounced event-driven state publisher (`editMessageWidgetData`) + `widget_query` action dispatcher (`enable_widgets`).
+* Integrate MA `join_codes` / `guest_access` flow (`party.py`) for Party Mode (`enable_party_mode`) with scoped `GUEST` JWTs via `/party` and `/start party_<code>`.

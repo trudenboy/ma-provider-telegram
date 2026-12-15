@@ -1,9 +1,15 @@
 ---
 title: Дорожная карта
-description: Что уже реализовано в версии v0.2.0 и какие этапы запланированы в SPEC.md (HTML-виджеты, Party Mode и звук Sendspin).
+description: Возможности, реализованные в v0.2.0 и v1.0.0, а также архитектурные ограничения из SPEC.md.
 ---
 
-На этой странице чётко разделены возможности, **уже доступные в `v0.2.0`**, и следующие этапы из архитектурной спецификации [`SPEC.md`](https://github.com/trudenboy/ma-provider-telegram/blob/dev/SPEC.md).
+На этой странице перечислены возможности, доступные в `v0.2.0` и `v1.0.0`, а также ограничения платформы и политики из [`SPEC.md`](https://github.com/trudenboy/ma-provider-telegram/blob/dev/SPEC.md).
+
+## Реализовано в v1.0.0
+
+- **Интерактивные HTML-виджеты Bot API 10.4 (`enable_widgets`):** команда `/widget` отправляет компактную автономную HTML-карточку (`<= 32 КиБ`), которая обновляется по событиям Music Assistant через `editMessageWidgetData`, обрабатывает нажатия `widget_query` и автоматически переходит на `/now`, если клиент не поддерживает виджеты.
+- **Режим вечеринки Party Mode (`enable_party_mode`):** команды `/party` и `/party stop`, гостевые ссылки `t.me/<bot>?start=party_<code>`, маршрут `POST <mount_path>/party/join` (Direct HTTPS и WebRTC) и панель управления в **Telegram Connect** на базе `guest_access` Music Assistant.
+- **Встроенное аудио Sendspin (`enable_sendspin`):** кнопка **Слушать здесь** в шапке Mini App (`sendspin.js` через WSS `/sendspin` или WebRTC DataChannel `sendspin`) с разблокировкой `AudioContext` по нажатию, сохранением `client_id` в `DeviceStorage` и восстановлением после `activated` / `deactivated` / `visibilitychange`.
 
 ## Реализовано в v0.2.0
 
@@ -16,18 +22,7 @@ description: Что уже реализовано в версии v0.2.0 и ка
 - Встроенная страница **Telegram Connect** внутри Music Assistant с диагностикой (включая проверку Docker `publish_ip`), одноразовыми приглашениями на 10 минут и управлением пользователями
 - Полное управление воспроизведением в чате (`/now`, `/players`, `/search`, `/invite`, `/status` и inline-клавиатуры)
 
-## Запланированные этапы
+## Ограничения платформы и политики
 
-Переключатели конфигурации для этих функций уже присутствуют как поля предпросмотра в `provider/config.py`, чтобы настройки сохраняли обратную совместимость:
-
-### 1. Интерактивные HTML-виджеты (Bot API 10.4)
-- **Переключатель:** `enable_widgets` (по умолчанию `true`)
-- **Цель:** рендеринг интерактивных карточек *Сейчас играет* прямо внутри сообщений чата через `sendWidget`, `editMessageWidgetData` и `WidgetQuery`.
-
-### 2. Режим вечеринки (Party Mode) и гостевой доступ
-- **Переключатель:** `enable_party_mode` (по умолчанию `false`)
-- **Цель:** интеграция с `join_codes` в Music Assistant 2.11 и Telegram Guest Mode, чтобы гости могли безопасно добавлять треки в очередь с временными правами.
-
-### 3. Потоковое аудио Sendspin и фоновый `sendAudio`
-- **Переключатель:** `enable_send_audio` (по умолчанию `false`)
-- **Цель:** прослушивание музыки прямо в активном Mini App через протокол **Sendspin** (WebRTC/WSS), а также опциональная отправка аудиосообщений через `sendAudio` в чат для прослушивания с заблокированным экраном на смартфоне.
+- **Фоновый звук в мобильном WebView:** iOS `WKWebView` и Android WebView останавливают `AudioContext` и каналы WebRTC при сворачивании Telegram или блокировке экрана; встроенный звук Sendspin работает, пока Mini App открыт на переднем плане.
+- **Без экспорта треков через `sendAudio`:** в соответствии с Usage Policy Music Assistant провайдер не сохраняет и не отправляет аудиофайлы для скачивания.

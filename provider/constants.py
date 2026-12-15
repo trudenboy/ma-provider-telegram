@@ -20,7 +20,7 @@ CONF_MINIAPP_URL = "miniapp_url"
 CONF_MOUNT_PATH = "mount_path"
 CONF_ENABLE_WIDGETS = "enable_widgets"
 CONF_ENABLE_PARTY_MODE = "enable_party_mode"
-CONF_ENABLE_SEND_AUDIO = "enable_send_audio"
+CONF_ENABLE_SENDSPIN = "enable_sendspin"
 CONF_POLL_TIMEOUT = "poll_timeout"
 
 # Connection modes & setup flow constants
@@ -36,10 +36,17 @@ CONNECTION_MODES: tuple[str, ...] = (
 )
 DEFAULT_HOSTED_MINIAPP_URL = "https://trudenboy.github.io/ma-provider-telegram/app/"
 HEADER_TELEGRAM_INIT_DATA = "X-Telegram-Init-Data"
+HEADER_TELEGRAM_JOIN_CODE = "X-Telegram-Join-Code"
 PAIRING_START_PREFIX = "pair_"
 PAIRING_TIMEOUT_SECONDS = 120.0
 INVITE_START_PREFIX = "invite_"
 INVITE_TTL_SECONDS = 600.0
+PARTY_START_PREFIX = "party_"
+PARTY_GUEST_USERNAME = "telegram_party_guest"
+PARTY_GUEST_DISPLAY_NAME = "Telegram Party Guest"
+DEFAULT_PARTY_EXPIRY_HOURS = 8
+WIDGET_MAX_HTML_BYTES = 32768
+WIDGET_DEBOUNCE_SECONDS = 0.75
 SETUP_PAIR_VIA_TELEGRAM = "pair_via_telegram"
 
 # Runtime defaults

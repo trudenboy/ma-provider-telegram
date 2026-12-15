@@ -5,6 +5,7 @@ on:
       - dev
     paths:
       - "docs-site/**"
+      - "provider/miniapp/**"
   workflow_dispatch:
 
 permissions:

@@ -31,15 +31,15 @@ description: Режимы подключения Mini App, поведение с
 | **Режим подключения** (`connection_mode`) | Mini App | `auto` | `auto`, `remote_access`, `direct_https` или `bot_only`. |
 | **HTTPS URL Mini App (опционально)** (`miniapp_url`) | Mini App | `""` | Собственный `https://...` адрес для `/telegram/app` (не должен вести на HA Ingress). Для `Авто` и `Remote Access` оставьте пустым. |
 | **Префикс веб-сервера** (`mount_path`) | Mini App (доп.) | `/telegram` | Префикс маршрутов на веб-сервере MA (`/telegram/app`, `/telegram/auth`, `/telegram/health` и др.). |
-| **HTML-виджеты «Сейчас играет»** (`enable_widgets`) | Функции (предпросмотр) | `true` | Предварительный переключатель для будущих виджетов Bot API 10.4 (см. [Дорожную карту](/ma-provider-telegram/ru/features/roadmap/)). |
-| **Режим вечеринки (Party Mode)** (`enable_party_mode`) | Функции (предпросмотр) | `false` | Предварительный переключатель для будущего гостевого доступа через MA `join_codes`. |
-| **Отправка аудио в чат (`sendAudio`)** (`enable_send_audio`) | Функции (предпросмотр) | `false` | Предварительный переключатель для будущей фоновой отправки треков в чат. |
+| **HTML-виджеты «Сейчас играет»** (`enable_widgets`) | Функции | `true` | Включает интерактивные HTML-виджеты Bot API 10.4 по команде `/widget` с живым обновлением состояния через `editMessageWidgetData`. |
+| **Режим вечеринки (Party Mode)** (`enable_party_mode`) | Функции | `false` | Включает команду `/party`, гостевые коды и ссылки `t.me/<bot>?start=party_<code>` с ограниченной ролью `GUEST`. |
+| **Встроенный звук Sendspin в Mini App** (`enable_sendspin`) | Функции | `true` | Включает кнопку **Слушать здесь** внутри Mini App для потокового аудио Sendspin, пока окно открыто на переднем плане. |
 
 ## Автосинхронизация меню и команд
 
 При запуске провайдера (и по кнопке **Синхронизировать меню и команды** на странице [Telegram Connect](/ma-provider-telegram/ru/features/telegram-connect/)) автоматически выполняются:
 
-- `setMyCommands` — регистрация `/start`, `/now`, `/players`, `/search`, `/invite`, `/status`.
+- `setMyCommands` — регистрация `/start`, `/now`, `/widget`, `/players`, `/search`, `/invite`, `/party`, `/status`.
 - `setChatMenuButton` — установка кнопки `web_app` (если разрешён HTTPS/Remote Access адрес) или сброс в `default` для режима **Только бот**.
 
 ## Сеть и внешние сервисы
