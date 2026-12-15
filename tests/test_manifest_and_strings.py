@@ -23,13 +23,24 @@ def test_manifest_parses_cleanly() -> None:
     assert manifest.domain == "telegram"
     assert manifest.requirements == []
     assert manifest.multi_instance is False
+    assert manifest.has_setup_flow is True
 
 
 def test_strings_json_covers_all_config_entries_and_categories() -> None:
-    """Every config entry is de-literalized and documented in ``strings.json``."""
+    """Every config entry and setup flow step is documented in ``strings.json``."""
     data = json.loads((PROVIDER_DIR / "strings.json").read_text(encoding="utf-8"))
     categories = data["config_categories"]
     config_entries = data["config_entries"]
+    setup_flow = data["setup_flow"]
+
+    for key, value in categories.items():
+        assert isinstance(value, str), f"invalid category type for {key!r}"
+        assert value.strip(), f"empty category label for {key!r}"
+
+    assert setup_flow["credentials"]["title"]
+    assert setup_flow["credentials"]["description"]
+    assert config_entries["bot_token"]["label"]
+    assert config_entries["bot_token"]["description"]
 
     entries = build_config_entries()
     assert entries

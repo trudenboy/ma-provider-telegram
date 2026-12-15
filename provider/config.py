@@ -7,7 +7,6 @@ from music_assistant_models.enums import ConfigEntryType
 
 from .constants import (
     CONF_ALLOWED_USER_IDS,
-    CONF_BOT_TOKEN,
     CONF_ENABLE_PARTY_MODE,
     CONF_ENABLE_SEND_AUDIO,
     CONF_ENABLE_WIDGETS,
@@ -24,14 +23,6 @@ from .constants import (
 def build_config_entries() -> tuple[ConfigEntry, ...]:
     """Return de-literalized configuration entries for the Telegram provider."""
     return (
-        ConfigEntry(
-            key=CONF_BOT_TOKEN,
-            type=ConfigEntryType.SECURE_STRING,
-            label=None,
-            description=None,
-            required=True,
-            category="bot",
-        ),
         ConfigEntry(
             key=CONF_ALLOWED_USER_IDS,
             type=ConfigEntryType.STRING,
