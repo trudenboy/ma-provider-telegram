@@ -137,6 +137,7 @@ async def test_lifecycle_routes_and_fail_closed_updates(
         html = await app_resp.text()
         assert "./telegram-web-app.js" in html
         assert re.search(r"\./app\.css\?v=[0-9a-f]{10}", html)
+        assert re.search(r"\./webrtc\.js\?v=[0-9a-f]{10}", html)
         assert re.search(r"\./app\.js\?v=[0-9a-f]{10}", html)
 
         missing_resp = await client.get("/telegram/unknown")
@@ -263,6 +264,11 @@ async def test_miniapp_static_assets_and_auth_route(
         assert js_resp.status == 200
         assert "application/javascript" in js_resp.headers["Content-Type"]
         assert js_resp.headers.get("Cache-Control") == "no-store"
+
+        webrtc_resp = await client.get("/telegram/webrtc.js")
+        assert webrtc_resp.status == 200
+        assert "application/javascript" in webrtc_resp.headers["Content-Type"]
+        assert webrtc_resp.headers.get("Cache-Control") == "no-store"
 
         assert (await client.get("/telegram/auth")).status == 405
         assert (await client.post("/telegram/auth", data="not json")).status == 400

@@ -4,16 +4,38 @@
 
   const TOKEN_KEY = "ma_tg_token";
   const PLAYER_KEY = "ma_tg_player_id";
-  const mountBase = location.pathname.replace(/\/(?:app)?\/?$/, "") || "/telegram";
+  const REMOTE_ID_KEY = "ma_tg_remote_id";
+  const MAX_IMAGE_CACHE = 80;
+
+  function parseHashConfig() {
+    const raw = (location.hash || "").replace(/^#/, "");
+    if (!raw) return { rid: "", mount: "" };
+    const params = new URLSearchParams(raw);
+    const rid = (params.get("rid") || "").trim();
+    const mountRaw = (params.get("mount") || "").trim();
+    const mount = mountRaw ? "/" + mountRaw.replace(/^\/+|\/+$/g, "") : "";
+    return { rid: rid, mount: mount };
+  }
+
+  const hashConfig = parseHashConfig();
+  const isHostedStatic = location.hostname.endsWith(".github.io");
+  const mountBase =
+    hashConfig.rid || isHostedStatic
+      ? hashConfig.mount || "/telegram"
+      : location.pathname.replace(/\/(?:app)?\/?$/, "") || "/telegram";
 
   const state = {
     tg: null,
     token: "",
+    remoteId: hashConfig.rid,
+    transportMode: hashConfig.rid || isHostedStatic ? "webrtc" : "direct",
+    transport: null,
     ws: null,
     connected: false,
     authenticated: false,
     msgSeq: 0,
     pending: new Map(),
+    imageCache: new Map(),
     reconnectDelay: 1000,
     reconnectTimer: null,
     players: [],
@@ -80,8 +102,12 @@
       "closePlayerSheet",
       "authOverlay",
       "loginForm",
+      "directCredsSection",
+      "remoteAuthSection",
       "loginUser",
       "loginPass",
+      "remoteIdInput",
+      "remoteTokenInput",
       "authMessage",
       "toast",
     ].forEach(function (id) {
@@ -197,14 +223,15 @@
 
   function setConnStatus(status) {
     el.connDot.classList.remove("online", "offline");
+    const modeLabel = state.transportMode === "webrtc" ? "WebRTC" : "Direct";
     if (status === "online") {
       el.connDot.classList.add("online");
-      el.connDot.title = "Connected";
+      el.connDot.title = "Connected (" + modeLabel + ")";
     } else if (status === "offline") {
       el.connDot.classList.add("offline");
-      el.connDot.title = "Disconnected";
+      el.connDot.title = "Disconnected (" + modeLabel + ")";
     } else {
-      el.connDot.title = "Connecting";
+      el.connDot.title = "Connecting (" + modeLabel + ")";
     }
   }
 
@@ -305,6 +332,52 @@
     return "";
   }
 
+  function setImageSource(imgEl, url, onReady, onEmpty) {
+    if (!url) {
+      imgEl.dataset.pendingUrl = "";
+      if (typeof onEmpty === "function") onEmpty();
+      return;
+    }
+    imgEl.dataset.pendingUrl = url;
+    if (state.transportMode !== "webrtc" || !url.startsWith("/")) {
+      imgEl.src = url;
+      if (typeof onReady === "function") onReady();
+      return;
+    }
+    const cached = state.imageCache.get(url);
+    if (cached) {
+      imgEl.src = cached;
+      if (typeof onReady === "function") onReady();
+      return;
+    }
+    if (!state.transport || !state.authenticated || typeof state.transport.proxyFetch !== "function") {
+      if (typeof onEmpty === "function") onEmpty();
+      return;
+    }
+    state.transport
+      .proxyFetch("GET", url, { Accept: "image/webp,image/*,*/*" })
+      .then(function (resp) {
+        if (!resp.ok) throw new Error("Image HTTP " + resp.status);
+        const blobUrl = URL.createObjectURL(resp.blob());
+        if (state.imageCache.size >= MAX_IMAGE_CACHE) {
+          const oldestKey = state.imageCache.keys().next().value;
+          const oldestUrl = state.imageCache.get(oldestKey);
+          state.imageCache.delete(oldestKey);
+          if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+        }
+        state.imageCache.set(url, blobUrl);
+        if (imgEl.dataset.pendingUrl === url) {
+          imgEl.src = blobUrl;
+          if (typeof onReady === "function") onReady();
+        }
+      })
+      .catch(function () {
+        if (imgEl.dataset.pendingUrl === url && typeof onEmpty === "function") {
+          onEmpty();
+        }
+      });
+  }
+
   function formatArtists(mediaItem) {
     if (!mediaItem) return "";
     if (Array.isArray(mediaItem.artists) && mediaItem.artists.length > 0) {
@@ -319,9 +392,20 @@
     return "";
   }
 
+  function isTransportOpen() {
+    if (state.transportMode === "webrtc") {
+      return Boolean(
+        state.transport &&
+        state.transport.apiChannel &&
+        state.transport.apiChannel.readyState === "open"
+      );
+    }
+    return Boolean(state.ws && state.ws.readyState === WebSocket.OPEN);
+  }
+
   function sendCommand(command, args) {
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-      return Promise.reject(new Error("WebSocket not connected"));
+    if (!isTransportOpen()) {
+      return Promise.reject(new Error("Connection is not ready"));
     }
     const messageId = String(++state.msgSeq);
     const payload = { message_id: messageId, command: command };
@@ -332,29 +416,59 @@
         reject(new Error("Request timed out: " + command));
       }, 15000);
       state.pending.set(messageId, { resolve: resolve, reject: reject, timer: timer });
-      state.ws.send(JSON.stringify(payload));
+      try {
+        const serialized = JSON.stringify(payload);
+        if (state.transportMode === "webrtc") {
+          state.transport.send(serialized);
+        } else {
+          state.ws.send(serialized);
+        }
+      } catch (err) {
+        state.pending.delete(messageId);
+        clearTimeout(timer);
+        reject(err);
+      }
     });
   }
 
   async function exchangeInitData() {
     if (!state.tg || !state.tg.initData) return "";
-    const resp = await fetch(mountBase + "/auth", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ init_data: state.tg.initData }),
-    });
-    const data = await resp.json().catch(function () {
-      return {};
-    });
-    if (!resp.ok || !data.token) {
-      throw new Error(data.error || "Telegram auth failed (" + resp.status + ")");
+    let status = 0;
+    let data = {};
+    if (state.transportMode === "webrtc") {
+      if (!state.transport) throw new Error("WebRTC transport not connected");
+      const proxyResp = await state.transport.proxyFetch("POST", mountBase + "/auth", {
+        "X-Telegram-Init-Data": state.tg.initData,
+      });
+      status = proxyResp.status;
+      try {
+        data = proxyResp.json();
+      } catch (_) {
+        data = {};
+      }
+    } else {
+      const resp = await fetch(mountBase + "/auth", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Telegram-Init-Data": state.tg.initData,
+        },
+        body: JSON.stringify({ init_data: state.tg.initData }),
+      });
+      status = resp.status;
+      data = await resp.json().catch(function () {
+        return {};
+      });
+    }
+    if (status < 200 || status >= 300 || !data.token) {
+      throw new Error(data.error || "Telegram auth failed (" + status + ")");
     }
     storageSet(TOKEN_KEY, data.token);
     return data.token;
   }
 
   async function ensureToken() {
-    let token = await storageGet(TOKEN_KEY);
+    const token = await storageGet(TOKEN_KEY);
     if (token) return token;
     if (state.tg && state.tg.initData) {
       return await exchangeInitData();
@@ -363,7 +477,17 @@
   }
 
   function showAuthOverlay(message) {
-    el.authMessage.textContent = message || "Sign in with your Music Assistant credentials.";
+    const isWebRtc = state.transportMode === "webrtc";
+    if (el.directCredsSection) el.directCredsSection.hidden = isWebRtc;
+    if (el.remoteAuthSection) el.remoteAuthSection.hidden = !isWebRtc;
+    if (isWebRtc && el.remoteIdInput && state.remoteId && !el.remoteIdInput.value) {
+      el.remoteIdInput.value = state.remoteId;
+    }
+    el.authMessage.textContent =
+      message ||
+      (isWebRtc
+        ? "Enter your Music Assistant Remote ID (and access token outside Telegram)."
+        : "Sign in with your Music Assistant credentials.");
     el.authOverlay.hidden = false;
   }
 
@@ -371,7 +495,139 @@
     el.authOverlay.hidden = true;
   }
 
+  function handleIncomingRawMessage(rawData) {
+    let msg;
+    try {
+      msg = JSON.parse(rawData);
+    } catch (_) {
+      return;
+    }
+    if (msg.message_id && state.pending.has(msg.message_id)) {
+      const entry = state.pending.get(msg.message_id);
+      state.pending.delete(msg.message_id);
+      clearTimeout(entry.timer);
+      if (msg.error_code !== undefined) {
+        entry.reject(new Error(msg.details || "Command error " + msg.error_code));
+      } else {
+        entry.resolve(msg.result);
+      }
+      return;
+    }
+    if (msg.event) {
+      handleServerEvent(msg.event, msg.object_id, msg.data);
+    }
+  }
+
+  function handleTransportClosed() {
+    state.connected = false;
+    state.authenticated = false;
+    for (const entry of state.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error("Connection closed"));
+    }
+    state.pending.clear();
+    setConnStatus("offline");
+    const canReconnect =
+      state.transportMode === "webrtc" ? Boolean(state.remoteId) : Boolean(state.token);
+    if (canReconnect) {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = setTimeout(function () {
+        state.reconnectDelay = Math.min(state.reconnectDelay * 2, 8000);
+        connectWebSocket();
+      }, state.reconnectDelay);
+    }
+  }
+
+  async function authenticateConnectedTransport(closeFn) {
+    if (!state.token) {
+      try {
+        state.token = await ensureToken();
+      } catch (err) {
+        setConnStatus("offline");
+        showAuthOverlay(err.message);
+        return;
+      }
+    }
+    if (!state.token) {
+      setConnStatus("offline");
+      showAuthOverlay();
+      return;
+    }
+    try {
+      await sendCommand("auth", { token: state.token });
+      state.authenticated = true;
+      state.authRetried = false;
+      state.reconnectDelay = 1000;
+      setConnStatus("online");
+      hideAuthOverlay();
+      await refreshAllState();
+    } catch (err) {
+      state.authenticated = false;
+      setConnStatus("offline");
+      storageRemove(TOKEN_KEY);
+      state.token = "";
+      if (!state.authRetried && state.tg && state.tg.initData) {
+        state.authRetried = true;
+        if (state.transportMode === "webrtc") {
+          await authenticateConnectedTransport(closeFn);
+        } else {
+          closeFn();
+          await connectWebSocket();
+        }
+        return;
+      }
+      showAuthOverlay(err.message || "Authentication failed.");
+    }
+  }
+
+  async function connectWebRTC() {
+    if (!state.remoteId) {
+      state.remoteId = (await storageGet(REMOTE_ID_KEY)).trim();
+    } else {
+      storageSet(REMOTE_ID_KEY, state.remoteId);
+    }
+    if (!state.remoteId) {
+      setConnStatus("offline");
+      showAuthOverlay("Enter your Music Assistant Remote ID (Settings -> System -> Remote Access).");
+      return;
+    }
+    if (typeof window.MaWebRtcTransport !== "function") {
+      setConnStatus("offline");
+      showAuthOverlay("WebRTC transport module failed to load.");
+      return;
+    }
+    if (state.transport) {
+      try {
+        state.transport.close();
+      } catch (_) {}
+      state.transport = null;
+    }
+    setConnStatus("connecting");
+    const transport = new window.MaWebRtcTransport({
+      remoteId: state.remoteId,
+      onMessage: handleIncomingRawMessage,
+      onClose: handleTransportClosed,
+    });
+    state.transport = transport;
+    try {
+      await transport.connect();
+      state.connected = true;
+      await authenticateConnectedTransport(function () {
+        transport.close();
+      });
+    } catch (err) {
+      state.connected = false;
+      setConnStatus("offline");
+      showToast((err && err.message) || "WebRTC connection failed", "error");
+      handleTransportClosed();
+    }
+  }
+
   async function connectWebSocket() {
+    if (state.transportMode === "webrtc") {
+      await connectWebRTC();
+      return;
+    }
     if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
@@ -397,68 +653,17 @@
 
     ws.onopen = async function () {
       state.connected = true;
-      try {
-        await sendCommand("auth", { token: state.token });
-        state.authenticated = true;
-        state.authRetried = false;
-        state.reconnectDelay = 1000;
-        setConnStatus("online");
-        hideAuthOverlay();
-        await refreshAllState();
-      } catch (err) {
-        state.authenticated = false;
-        setConnStatus("offline");
-        storageRemove(TOKEN_KEY);
-        state.token = "";
-        if (!state.authRetried && state.tg && state.tg.initData) {
-          state.authRetried = true;
-          ws.close();
-          await connectWebSocket();
-          return;
-        }
-        showAuthOverlay(err.message || "Authentication failed.");
-      }
+      await authenticateConnectedTransport(function () {
+        ws.close();
+      });
     };
 
     ws.onmessage = function (event) {
-      let msg;
-      try {
-        msg = JSON.parse(event.data);
-      } catch (_) {
-        return;
-      }
-      if (msg.message_id && state.pending.has(msg.message_id)) {
-        const entry = state.pending.get(msg.message_id);
-        state.pending.delete(msg.message_id);
-        clearTimeout(entry.timer);
-        if (msg.error_code !== undefined) {
-          entry.reject(new Error(msg.details || "Command error " + msg.error_code));
-        } else {
-          entry.resolve(msg.result);
-        }
-        return;
-      }
-      if (msg.event) {
-        handleServerEvent(msg.event, msg.object_id, msg.data);
-      }
+      handleIncomingRawMessage(event.data);
     };
 
     ws.onclose = function () {
-      state.connected = false;
-      state.authenticated = false;
-      for (const entry of state.pending.values()) {
-        clearTimeout(entry.timer);
-        entry.reject(new Error("Connection closed"));
-      }
-      state.pending.clear();
-      setConnStatus("offline");
-      if (state.token) {
-        clearTimeout(state.reconnectTimer);
-        state.reconnectTimer = setTimeout(function () {
-          state.reconnectDelay = Math.min(state.reconnectDelay * 2, 8000);
-          connectWebSocket();
-        }, state.reconnectDelay);
-      }
+      handleTransportClosed();
     };
   }
 
@@ -691,9 +896,23 @@
     el.miniThumbWrap.textContent = "";
     if (artUrl) {
       const img = document.createElement("img");
-      img.src = artUrl;
       img.alt = "";
-      el.miniThumbWrap.appendChild(img);
+      setImageSource(
+        img,
+        artUrl,
+        function () {
+          el.miniThumbWrap.textContent = "";
+          el.miniThumbWrap.appendChild(img);
+        },
+        function () {
+          el.miniThumbWrap.textContent = "♪";
+        }
+      );
+      if (img.src) {
+        el.miniThumbWrap.appendChild(img);
+      } else {
+        el.miniThumbWrap.textContent = "♪";
+      }
     } else {
       el.miniThumbWrap.textContent = "♪";
     }
@@ -731,14 +950,18 @@
     el.trackSubtitle.textContent = subtitle || (player ? "Select a track from Search" : "No active player");
 
     const artUrl = resolveImageUrl(item || media || player, 512);
-    if (artUrl) {
-      el.artImg.src = artUrl;
-      el.artImg.hidden = false;
-      el.artFallback.hidden = true;
-    } else {
-      el.artImg.hidden = true;
-      el.artFallback.hidden = false;
-    }
+    setImageSource(
+      el.artImg,
+      artUrl,
+      function () {
+        el.artImg.hidden = false;
+        el.artFallback.hidden = true;
+      },
+      function () {
+        el.artImg.hidden = true;
+        el.artFallback.hidden = false;
+      }
+    );
 
     const playbackState = getEffectivePlaybackState(queue, player);
     const isPlaying = playbackState === "playing";
@@ -799,9 +1022,9 @@
     if (url) {
       const img = document.createElement("img");
       img.className = "row-thumb";
-      img.src = url;
       img.alt = "";
       img.loading = "lazy";
+      setImageSource(img, url);
       return img;
     }
     const box = document.createElement("div");
@@ -1267,6 +1490,29 @@
 
     el.loginForm.addEventListener("submit", async function (ev) {
       ev.preventDefault();
+      if (state.transportMode === "webrtc") {
+        const rid = el.remoteIdInput ? el.remoteIdInput.value.trim() : "";
+        const manualToken = el.remoteTokenInput ? el.remoteTokenInput.value.trim() : "";
+        if (!rid) {
+          el.authMessage.textContent = "Remote ID is required (e.g. MA-XXXX-XXXX).";
+          return;
+        }
+        state.remoteId = rid;
+        storageSet(REMOTE_ID_KEY, rid);
+        if (manualToken) {
+          state.token = manualToken;
+          storageSet(TOKEN_KEY, manualToken);
+        }
+        hideAuthOverlay();
+        await connectWebSocket();
+        return;
+      }
+      const username = el.loginUser.value.trim();
+      const password = el.loginPass.value;
+      if (!username || !password) {
+        el.authMessage.textContent = "Username and password are required.";
+        return;
+      }
       el.authMessage.textContent = "Signing in...";
       try {
         const resp = await fetch("/auth/login", {
@@ -1275,8 +1521,8 @@
           body: JSON.stringify({
             provider_id: "builtin",
             credentials: {
-              username: el.loginUser.value.trim(),
-              password: el.loginPass.value,
+              username: username,
+              password: password,
             },
             device_name: "Telegram Mini App",
           }),

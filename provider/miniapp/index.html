@@ -9,6 +9,7 @@
     <title>Music Assistant</title>
     <link rel="stylesheet" href="./app.css" />
     <script src="./telegram-web-app.js" defer></script>
+    <script src="./webrtc.js" defer></script>
     <script src="./app.js" defer></script>
   </head>
   <body>
@@ -210,10 +211,23 @@
       <form class="auth-card" id="loginForm">
         <h2>Sign in to Music Assistant</h2>
         <p class="auth-status" id="authMessage">Enter your Music Assistant credentials.</p>
-        <label for="loginUser">Username</label>
-        <input id="loginUser" type="text" autocomplete="username" required />
-        <label for="loginPass">Password</label>
-        <input id="loginPass" type="password" autocomplete="current-password" required />
+        <div class="auth-section" id="directCredsSection">
+          <label for="loginUser">Username</label>
+          <input id="loginUser" type="text" autocomplete="username" />
+          <label for="loginPass">Password</label>
+          <input id="loginPass" type="password" autocomplete="current-password" />
+        </div>
+        <div class="auth-section" id="remoteAuthSection" hidden>
+          <label for="remoteIdInput">Music Assistant Remote ID</label>
+          <input id="remoteIdInput" type="text" placeholder="MA-XXXX-XXXX" autocomplete="off" />
+          <label for="remoteTokenInput">Access Token (optional inside Telegram)</label>
+          <input
+            id="remoteTokenInput"
+            type="password"
+            placeholder="Required only outside Telegram"
+            autocomplete="off"
+          />
+        </div>
         <button type="submit" class="primary-btn" id="loginSubmit">Sign In</button>
       </form>
     </div>

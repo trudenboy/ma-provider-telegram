@@ -44,6 +44,7 @@ MINIAPP_DIR = Path(__file__).resolve().parent / "miniapp"
 MINIAPP_INDEX_PATH = MINIAPP_DIR / "index.html"
 MINIAPP_ASSETS: dict[str, tuple[str, str]] = {
     "/app.css": ("app.css", "text/css"),
+    "/webrtc.js": ("webrtc.js", "application/javascript"),
     "/app.js": ("app.js", "application/javascript"),
 }
 TELEGRAM_WEBAPP_JS_URL = "https://telegram.org/js/telegram-web-app.js"

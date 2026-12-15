@@ -682,6 +682,11 @@ body {
   gap: 10px;
 }
 
+.auth-section {
+  display: grid;
+  gap: 8px;
+}
+
 .auth-card h2 {
   margin: 0;
   font-size: 1.15rem;
