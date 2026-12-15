@@ -43,7 +43,7 @@ description: Common setup issues, Docker LAN audio streaming, Telegram Desktop W
 
 **Cause:** Aggressive reverse-proxy caching on static HTML/CSS/JS paths.
 
-**Fix:** Since `v0.2.0`, both Music Assistant's built-in webserver and the GitHub Pages bundle append SHA-256 `?v=<hash>` query strings to `app.css`, `webrtc.js`, and `app.js`. Make sure your reverse proxy does not force long `Cache-Control` TTLs on `/telegram/app` (HTML) itself, then reopen the Mini App.
+**Fix:** Since `v0.2.0`, both Music Assistant's built-in webserver and the GitHub Pages bundle append SHA-256 `?v=<hash>` query strings to `app.css`, `webrtc.js`, `sendspin.js`, and `app.js`. Make sure your reverse proxy does not force long `Cache-Control` TTLs on `/telegram/app` (HTML) itself, then reopen the Mini App.
 
 ---
 

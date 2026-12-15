@@ -47,17 +47,15 @@ Click **Save** to start the bot.
 
 Open your bot chat in Telegram and try:
 
-- **Menu Button** (bottom-left of chat input) — launches the Mini App remote (when Direct HTTPS or Remote Access is active).
+- **Menu Button** (bottom-left of chat input) — launches the Mini App remote (when Direct HTTPS or Remote Access is active); tap the **Listen Here** headphone icon in the topbar to stream Sendspin audio directly in the open Mini App window.
 - `/now` — shows the currently playing track with inline Play/Pause, Previous/Next, and Volume buttons.
+- `/widget` — sends a Bot API 10.4 live Now Playing HTML Widget that updates automatically on playback changes (falling back cleanly to `/now` on unsupported clients).
 - `/players` — switches the active speaker or group directly inside chat.
 - `/search <query>` — finds tracks and starts or queues playback.
 
-## Step 6: Invite Family Members
+## Step 6: Invite Family Members or Party Guests
 
-Want to grant access to another person without asking for their numeric Telegram ID?
-
-1. Open **Telegram Connect** in Music Assistant's sidebar, or send `/invite` to the bot from an already authorized account.
-2. Share the generated single-use 10-minute link (`https://t.me/<bot>?start=invite_...`).
-3. Once they open the link and press **Start**, their numeric ID is added to the allowlist automatically.
+- **Household users (permanent access):** Open **Telegram Connect** in Music Assistant's sidebar or send `/invite` to the bot from an already authorized account, share the single-use 10-minute link (`https://t.me/<bot>?start=invite_...`), and once they tap **Start**, their numeric ID is added to `allowed_user_ids`.
+- **Party Mode guests (temporary scoped access):** Enable **Enable Party Mode** in provider settings, then run `/party` (or click **Start Party Code** on **Telegram Connect**) to share a `t.me/<bot>?start=party_<code>` link. Guests receive a `GUEST` Mini App session without being added to `allowed_user_ids`; run `/party stop` anytime to revoke access.
 
 See [Configuration & Modes](/ma-provider-telegram/configuration/) for advanced settings, or [Troubleshooting](/ma-provider-telegram/known-issues/) if speakers in Docker do not receive audio.

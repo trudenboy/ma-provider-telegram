@@ -8,9 +8,8 @@ description: Запуск локальных тестов, линтеров, п�
 Запускайте полный набор проверок из корня репозитория:
 
 ```bash
-# Проверка синтаксиса JS в Mini App
-node --check provider/miniapp/app.js
-node --check provider/miniapp/webrtc.js
+# Синтаксис и unit-тесты JS в Mini App (также запускаются автоматически внутри pytest)
+node --test tests/js/miniapp.test.mjs
 
 # Модульные тесты
 .venv/bin/pytest -q
@@ -23,7 +22,7 @@ node --check provider/miniapp/webrtc.js
 .venv/bin/mypy provider tests
 
 # Проверка орфографии (без node_modules и package-lock)
-.venv/bin/codespell provider tests docs-site/src README.md CHANGELOG.md SPEC.md CONTEXT.md
+.venv/bin/codespell provider tests specs docs-site/src README.md CHANGELOG.md SPEC.md CONTEXT.md
 
 # Upstream-правила Music Assistant и порядок методов
 .venv/bin/python scripts/check_upstream_rules.py
@@ -45,7 +44,7 @@ npm run build
 | --- | --- |
 | **Pipeline** (`pipeline.yml`) | Выполняет `prepare` → `gate` (pytest, ruff, mypy, upstream-проверки на `music-assistant/server@dev`) → автоматический тег `vX.Y.Z` и GitHub Release при изменении `VERSION`. |
 | **Community catalog** (`catalog.yml`) | Запускает официальную валидацию `music-assistant/community-catalog` (`check-provider.yml`) на образе `nightly`. |
-| **Deploy Docs to GitHub Pages** (`docs.yml`) | Собирает `docs-site/` и публикует документацию (`/`, `/ru/`) вместе со статическим Mini App (`/app/`). |
+| **Deploy Docs to GitHub Pages** (`docs.yml`) | Собирает `docs-site/` и публикует документацию (`/`, `/ru/`) вместе со статическим Mini App (`/app/`) при изменениях в `docs-site/**` или `provider/miniapp/**`. |
 | **Check config sync / feature consistency / rewrite-safe tests** | Контролирует синхронизацию конфигов, совместимость импортов и деклараций возможностей с `music-assistant/server`. |
 | **Security Audit** | Аудит workflows и зависимостей на уязвимости. |
 

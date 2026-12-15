@@ -1,11 +1,11 @@
 ---
 title: Telegram Provider for Music Assistant
-description: Control Music Assistant from Telegram via a long-polling bot, chat controls, and a Mini App remote (Direct HTTPS or MA Remote Access WebRTC).
+description: Control Music Assistant from Telegram via a long-polling bot, Bot API 10.4 HTML Widgets, Party Mode, and a Mini App remote with in-app Sendspin audio.
 ---
 
 <img src="https://raw.githubusercontent.com/trudenboy/ma-provider-telegram/dev/provider/icon.svg" alt="Telegram" style="width: 72px; float: right; margin: 0 0 1rem 1.5rem;" />
 
-> Control Music Assistant 2.11+ from Telegram via a zero-webhook bot, interactive chat controls, a dual-transport Mini App remote, 1-click pairing, and a built-in **Telegram Connect** page.
+> Control Music Assistant 2.11+ from Telegram via a zero-webhook bot, interactive chat controls, Bot API 10.4 live HTML Widgets, Party Mode guest access, and a dual-transport Mini App remote with in-app Sendspin audio.
 
 [![CI](https://github.com/trudenboy/ma-provider-telegram/actions/workflows/test.yml/badge.svg)](https://github.com/trudenboy/ma-provider-telegram/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/trudenboy/ma-provider-telegram?display_name=tag)](https://github.com/trudenboy/ma-provider-telegram/releases/latest)
@@ -19,14 +19,14 @@ Created and maintained by [TrudenBoy](https://github.com/TrudenBoy). Also availa
 
 **Related providers:** [Web Kiosk](https://github.com/trudenboy/ma-provider-web-kiosk) · [FastMCP Server](https://github.com/trudenboy/ma-provider-mcp)
 
-## What's Included in v0.2.0
+## What's Included in v1.0.0
 
 - **Zero-webhook long polling:** Runs inside Music Assistant using `self.mass.http_session` against `api.telegram.org` — no public IP, webhook port, or external backend needed.
 - **1-click Telegram pairing & guided setup:** Encrypted `Bot Token` storage, deep-link pairing (`t.me/<bot>?start=pair_...`) with 2-minute fallback, English and Russian (`ru_RU`) translations, and automatic `setMyCommands` + Menu Button sync.
-- **Mini App remote control:** Now Playing, Queue, Search & Recently Played, Player Picker, persistent mini-player bar, tactile loading feedback, `SecureStorage` JWT caching, and `X-Telegram-Init-Data` HMAC-SHA256 validation.
+- **Mini App remote & foreground Sendspin audio:** Now Playing, Queue, Search & Recently Played, Player Picker, persistent mini-player bar, **Listen Here** in-app Sendspin streaming, `activated`/`deactivated` lifecycle recovery, `SecureStorage` JWT caching, and `X-Telegram-Init-Data` HMAC-SHA256 validation.
 - **Zero-Config Remote Access & Direct HTTPS:** Works either over Music Assistant 2.11 WebRTC (`#rid=MA-XXXX-XXXX` hosted on GitHub Pages) or directly through your HTTPS reverse proxy.
-- **Built-in Telegram Connect page:** Native sidebar page inside Music Assistant with live status, self-diagnostics (including Docker bridge `publish_ip` checks), 1-click 10-minute invite links, and user allowlist management.
-- **Interactive chat controls:** `/start`, `/status`, `/now` (with inline transport & volume keyboard), `/players`, `/search <query>`, and `/invite` — fail-closed by default.
+- **Built-in Telegram Connect page:** Native sidebar page inside Music Assistant with live status, self-diagnostics (including Docker bridge `publish_ip` checks), 1-click 10-minute invite links, Party Mode guest controls, and user allowlist management.
+- **Interactive chat controls, HTML Widgets & Party Mode:** `/start`, `/status`, `/now` (inline transport & volume keyboard), `/widget` (Bot API 10.4 live Now Playing HTML Widget with `/now` fallback), `/players`, `/search <query>`, `/invite`, and `/party` (scoped `GUEST` access via `t.me/<bot>?start=party_<code>`) — fail-closed by default.
 
 ## Connection Modes at a Glance
 

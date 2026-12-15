@@ -8,9 +8,8 @@ description: Running local unit tests, linters, type checks, upstream rules, Min
 Run the full quality suite from the repository root:
 
 ```bash
-# Mini App JS syntax
-node --check provider/miniapp/app.js
-node --check provider/miniapp/webrtc.js
+# Mini App JS syntax and unit tests (also executed automatically inside pytest)
+node --test tests/js/miniapp.test.mjs
 
 # Unit tests
 .venv/bin/pytest -q
@@ -23,7 +22,7 @@ node --check provider/miniapp/webrtc.js
 .venv/bin/mypy provider tests
 
 # Spellcheck (excluding generated node_modules / package-lock)
-.venv/bin/codespell provider tests docs-site/src README.md CHANGELOG.md SPEC.md CONTEXT.md
+.venv/bin/codespell provider tests specs docs-site/src README.md CHANGELOG.md SPEC.md CONTEXT.md
 
 # Music Assistant upstream rules & method ordering
 .venv/bin/python scripts/check_upstream_rules.py
@@ -45,7 +44,7 @@ This builds Astro Starlight into `docs-site/dist/` and runs `postbuild` (`script
 | --- | --- |
 | **Pipeline** (`pipeline.yml`) | Runs `prepare` → `gate` (pytest, ruff, mypy, upstream checks against `music-assistant/server@dev`) → automatic `release` tag + GitHub Release when `VERSION` changes. |
 | **Community catalog** (`catalog.yml`) | Runs `music-assistant/community-catalog` validation (`check-provider.yml`) against the `nightly` server image. |
-| **Deploy Docs to GitHub Pages** (`docs.yml`) | Builds `docs-site/` and deploys both documentation (`/`, `/ru/`) and static Mini App (`/app/`) to GitHub Pages. |
+| **Deploy Docs to GitHub Pages** (`docs.yml`) | Builds `docs-site/` and deploys both documentation (`/`, `/ru/`) and static Mini App (`/app/`) to GitHub Pages whenever `docs-site/**` or `provider/miniapp/**` changes. |
 | **Check config sync / feature consistency / rewrite-safe tests** | Verifies tool configs, feature declarations, and import paths stay compatible with MA upstream patterns. |
 | **Security Audit** | Audits workflows and dependencies for security regressions. |
 
