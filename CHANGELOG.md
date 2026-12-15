@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-15
+
+### Added
+- Party Mode guest access (`CONF_ENABLE_PARTY_MODE`) with `/party` and `/party stop` bot commands, `t.me/<bot>?start=party_<code>` guest deep links, scoped `GUEST` token exchange on `/telegram/party/join`, Mini App join-code login and Guest badge, and **Telegram Connect** Party Mode management controls.
+- Bot API 10.4 live Now Playing HTML Widgets (`CONF_ENABLE_WIDGETS`) via `/widget` with event-driven `editMessageWidgetData` updates, interactive `widget_query` transport/volume controls, and automatic fallback to `/now` on unsupported clients.
+- In-app foreground Sendspin audio streaming (`CONF_ENABLE_SENDSPIN`) via a **Listen Here** toggle in the Mini App topbar over both Direct WSS and WebRTC `sendspin` DataChannels, with persistent `DeviceStorage` client IDs and `activated`/`deactivated` lifecycle recovery.
+
+### Changed
+- Updated the GitHub Pages documentation workflow to also rebuild and publish the static Mini App bundle whenever Mini App assets change.
+- Replaced the unimplemented `enable_send_audio` preview toggle with `enable_sendspin` (enabled by default) in alignment with Music Assistant's Usage Policy.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
