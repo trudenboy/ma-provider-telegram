@@ -137,8 +137,15 @@ async def test_lifecycle_routes_and_fail_closed_updates(
         html = await app_resp.text()
         assert "./telegram-web-app.js" in html
         assert re.search(r"\./app\.css\?v=[0-9a-f]{10}", html)
-        assert re.search(r"\./webrtc\.js\?v=[0-9a-f]{10}", html)
-        assert re.search(r"\./app\.js\?v=[0-9a-f]{10}", html)
+        assert re.search(
+            r'<script\s+type="module"\s+src="\./app\.js\?v=[0-9a-f]{10}"',
+            html,
+        )
+
+        for redirect_path in ("/telegram", "/telegram/", "/telegram/app/"):
+            redir_resp = await client.get(redirect_path, allow_redirects=False)
+            assert redir_resp.status == 302
+            assert redir_resp.headers["Location"] == "/telegram/app"
 
         missing_resp = await client.get("/telegram/unknown")
         assert missing_resp.status == 404
@@ -260,10 +267,22 @@ async def test_miniapp_static_assets_and_auth_route(
         assert "text/css" in css_resp.headers["Content-Type"]
         assert css_resp.headers.get("Cache-Control") == "no-store"
 
+        nested_css_resp = await client.get("/telegram/app/app.css")
+        assert nested_css_resp.status == 200
+        assert "text/css" in nested_css_resp.headers["Content-Type"]
+
         js_resp = await client.get("/telegram/app.js")
         assert js_resp.status == 200
         assert "application/javascript" in js_resp.headers["Content-Type"]
         assert js_resp.headers.get("Cache-Control") == "no-store"
+        js_body = await js_resp.text()
+        assert re.search(r"\./transport\.js\?v=[0-9a-f]{10}", js_body)
+        assert re.search(r"\./sendspin\.js\?v=[0-9a-f]{10}", js_body)
+
+        transport_resp = await client.get("/telegram/transport.js")
+        assert transport_resp.status == 200
+        assert "application/javascript" in transport_resp.headers["Content-Type"]
+        assert re.search(r"\./webrtc\.js\?v=[0-9a-f]{10}", await transport_resp.text())
 
         webrtc_resp = await client.get("/telegram/webrtc.js")
         assert webrtc_resp.status == 200

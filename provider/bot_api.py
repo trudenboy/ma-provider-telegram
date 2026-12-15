@@ -177,12 +177,16 @@ class TelegramBotClient:
         html: str,
         *,
         data: str | None = None,
+        allow_queries: bool = True,
     ) -> dict[str, Any]:
         """Send a Bot API 10.4 interactive HTML Widget message."""
-        widget: dict[str, Any] = {"type": "html", "html": html}
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "html": html,
+            "allow_queries": allow_queries,
+        }
         if data is not None:
-            widget["data"] = data
-        payload: dict[str, Any] = {"chat_id": chat_id, "widget": widget}
+            payload["chat_data"] = data
         result = await self._request("sendWidget", payload)
         if not isinstance(result, dict):
             raise TelegramAPIError("sendWidget", None, "Unexpected response type")
@@ -198,7 +202,7 @@ class TelegramBotClient:
         payload: dict[str, Any] = {
             "chat_id": chat_id,
             "message_id": message_id,
-            "data": data,
+            "chat_data": data,
         }
         result = await self._request("editMessageWidgetData", payload)
         return bool(result)

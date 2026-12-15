@@ -31,7 +31,7 @@ The table below matches `provider/config.py` and the guided setup flow (`provide
 | **Connection mode** (`connection_mode`) | Mini App | `auto` | One of `auto`, `remote_access`, `direct_https`, or `bot_only`. |
 | **Mini App HTTPS URL (optional)** (`miniapp_url`) | Mini App | `""` | Custom `https://...` URL pointing to `/telegram/app` (must not be a Home Assistant Ingress path). Leave empty for `Auto` or `Remote Access`. |
 | **Webserver mount path** (`mount_path`) | Mini App (Advanced) | `/telegram` | Route prefix registered on Music Assistant's internal webserver (`/telegram/app`, `/telegram/auth`, `/telegram/health`, etc.). |
-| **Enable Now Playing HTML Widgets** (`enable_widgets`) | Features | `true` | Enables Bot API 10.4 live Now Playing HTML Widgets via `/widget` with event-driven `editMessageWidgetData` updates. |
+| **Enable Now Playing HTML Widgets (Experimental)** (`enable_widgets`) | Advanced | `false` | Experimental: enables `/widget` for Bot API 10.4 HTML Widgets (falls back to an auto-updating live chat card when rejected by Telegram). |
 | **Enable Party Mode** (`enable_party_mode`) | Features | `false` | Enables `/party`, guest join codes, and `t.me/<bot>?start=party_<code>` scoped `GUEST` sessions via `/telegram/party/join`. |
 | **Enable in-app Sendspin audio** (`enable_sendspin`) | Features | `true` | Enables foreground-only **Listen Here** audio streaming inside the Mini App via Music Assistant's Sendspin protocol. |
 
@@ -39,7 +39,7 @@ The table below matches `provider/config.py` and the guided setup flow (`provide
 
 When the provider initializes (and whenever you click **Sync Bot Menu & Commands** in [Telegram Connect](/ma-provider-telegram/features/telegram-connect/)), it calls:
 
-- `setMyCommands` with `/start`, `/now`, `/widget`, `/players`, `/search`, `/invite`, `/party`, `/status`.
+- `setMyCommands` with `/start`, `/now`, `/players`, `/transfer`, `/search`, `/invite`, `/party`, `/status` (plus `/widget` when enabled).
 - `setChatMenuButton` with a `web_app` launch button when a valid HTTPS or Remote Access Mini App URL is resolved, or `default` in `Bot Only` mode.
 
 ## Network & External Services

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from music_assistant_models.auth import UserRole
+from music_assistant_models.errors import InvalidDataError
 
 from music_assistant.controllers.webserver.helpers.auth_middleware import (
     get_current_user as _ma_get_current_user,
@@ -98,7 +99,9 @@ async def exchange_join_code_for_token(
 
     result = await mass.webserver.auth.exchange_join_code(cleaned)
     if not isinstance(result, dict) or not result.get("success") or not result.get("access_token"):
-        err_msg = getattr(result, "error", None) or "Invalid or expired join code"
+        err_msg = (
+            result.get("error") if isinstance(result, dict) else getattr(result, "error", None)
+        ) or "Invalid or expired join code"
         raise TelegramAuthError(401, str(err_msg))
 
     raw_user = result.get("user")
@@ -163,5 +166,5 @@ async def _revoke_prior_tokens(
             for tok in existing:
                 if tok.name == token_name:
                     await mass.webserver.auth.revoke_token(tok.token_id)
-    except (KeyError, RuntimeError, ValueError) as err:
+    except (InvalidDataError, KeyError, RuntimeError, ValueError) as err:
         LOGGER.warning("Failed to revoke prior Mini App token for %s: %s", token_name, err)

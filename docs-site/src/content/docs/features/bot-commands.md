@@ -18,19 +18,20 @@ On startup, the provider registers these commands automatically via `setMyComman
 | Command | Description |
 | --- | --- |
 | `/start` | Welcomes authorized users, displays available commands, and includes an **Open Music Assistant** WebApp button when an HTTPS or Remote Access Mini App URL is resolved. Also processes pairing (`pair_...`), 1-click invite (`invite_...`), and Party Mode (`party_...`) deep links. |
-| `/now` | Posts an interactive **Now Playing** card showing the active player, track, artist, playback state, and inline control buttons (`⏮`, `⏯`, `⏭`, `🔉`, `🔊`, `🔄`). |
-| `/widget` | Sends a Bot API 10.4 live Now Playing HTML Widget that updates automatically on player/queue events (falls back cleanly to `/now` on unsupported clients). |
+| `/now` | Posts an interactive **Now Playing** card showing the active player, track, artist, playback state, and inline control buttons (`⏮`, `⏯`, `⏭`, `🔉`, `🔊`, `⇄`, `🔄`). |
+| `/widget` | *(Experimental, disabled by default under Advanced)* Sends a live auto-updating Now Playing widget/card synced with player events. |
 | `/players` | Lists Music Assistant players with inline buttons to select the active target speaker (`✓` highlights the current selection). |
+| `/transfer [name]` | Transfers the active queue to another player (transfers immediately when `name` matches one player, or opens an inline player picker). |
 | `/search <query>` | Searches tracks in Music Assistant and replies with inline buttons to play immediately (`▶`) or enqueue (`+`). |
 | `/invite` | Generates a single-use 10-minute deep link (`https://t.me/<bot>?start=invite_...`) so you can authorize another user directly from chat. |
-| `/party` | Starts or displays an active Party Mode guest join code and deep link (`t.me/<bot>?start=party_...`) when `enable_party_mode` is enabled; `/party stop` revokes all guest sessions. |
+| `/party` | Starts or displays an active Party Mode guest join code (reusing Music Assistant's built-in `party` plugin when active), `t.me/<bot>?start=party_...` link, and **Open Web Party Mode** URL button; `/party stop` revokes all guest sessions. |
 | `/status` | Reports bot username, resolved connection mode (`direct_https`, `remote_access`, or `bot_only`), and total player count. |
 
 ## Inline Keyboard & HTML Widget Actions
 
 Pressing buttons on `/now`, `/players`, `/search`, or `/widget` messages triggers `callback_query` or `widget_query` updates:
 
-- **Transport & Volume (`/now`):** Play/Pause, Previous, Next, Volume −10%, Volume +10%, and Refresh (`🔄`, which edits the message in place via `editMessageText`).
+- **Transport, Volume & Transfer (`/now`, `/widget`):** Play/Pause, Previous, Next, Volume −10%, Volume +10%, Queue Transfer (`⇄`), and Refresh (`🔄`, editing the card in place via `editMessageText`).
 - **Player Selection (`/players`):** Switches the active chat target player cleanly and updates the checkmark in place.
 - **Track Search (`/search`):** Starts playback (`PLAY_NOW`) or adds to the queue (`ADD`) on the selected target player.
 

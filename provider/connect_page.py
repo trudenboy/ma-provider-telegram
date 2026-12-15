@@ -6,6 +6,10 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from aiohttp import web
+from music_assistant_models.auth import UserRole
+from music_assistant_models.errors import MusicAssistantError
+
+from music_assistant.controllers.webserver.helpers.auth_middleware import get_current_user
 
 if TYPE_CHECKING:
     from .provider import TelegramProvider
@@ -222,6 +226,7 @@ CONNECT_PAGE_HTML = """<!DOCTYPE html>
         <div class="btn-row">
           <button type="button" id="btnCopyParty">Copy Guest Link</button>
           <a class="btn" id="btnOpenParty" href="#" target="_blank" rel="noopener noreferrer" hidden>Open in Telegram</a>
+          <a class="btn" id="btnOpenWebParty" href="#" target="_blank" rel="noopener noreferrer" hidden>Open Web Party</a>
         </div>
       </div>
     </section>
@@ -381,6 +386,13 @@ CONNECT_PAGE_HTML = """<!DOCTYPE html>
       } else {
         openBtn.hidden = true;
       }
+      const openWebBtn = el("btnOpenWebParty");
+      if (party.web_party_url) {
+        openWebBtn.href = party.web_party_url;
+        openWebBtn.hidden = false;
+      } else {
+        openWebBtn.hidden = true;
+      }
       box.hidden = false;
     } else {
       statusEl.textContent = "Party Mode enabled. Click Start Party Code to create a guest link.";
@@ -534,46 +546,12 @@ async def _handle_remove_user_request(
     )
 
 
-async def handle_connect_page_request(
+async def _handle_connect_post(
     provider: TelegramProvider,
     request: web.Request,
-    path: str,
+    clean_path: str,
 ) -> web.StreamResponse:
-    """Serve the ``Telegram Connect`` provider page HTML and JSON API endpoints."""
-    clean_path = path.strip("/")
-    if clean_path in ("", "index.html"):
-        if request.method not in ("GET", "HEAD"):
-            return _method_not_allowed("GET, HEAD")
-        return web.Response(
-            text=CONNECT_PAGE_HTML,
-            content_type="text/html",
-            headers=NO_STORE_HEADERS,
-        )
-
-    post_routes = {
-        "api/diagnostics",
-        "api/invite",
-        "api/users/remove",
-        "api/sync-bot",
-        "api/party/start",
-        "api/party/revoke",
-    }
-    if clean_path == "api/status":
-        if request.method != "GET":
-            return _method_not_allowed("GET")
-        snapshot = provider.get_status_snapshot()
-        snapshot["party"] = (
-            await provider.get_party_status()
-            if provider.is_party_mode_enabled()
-            else {"active": False, "code": ""}
-        )
-        return web.json_response(snapshot, headers=NO_STORE_HEADERS)
-
-    if clean_path not in post_routes:
-        return web.Response(status=404, text="Not found", headers=NO_STORE_HEADERS)
-
-    if request.method != "POST":
-        return _method_not_allowed("POST")
+    """Dispatch POST JSON actions for the ``Telegram Connect`` provider page."""
     if clean_path == "api/diagnostics":
         return web.json_response(await provider.run_diagnostics(), headers=NO_STORE_HEADERS)
     if clean_path == "api/invite":
@@ -588,14 +566,69 @@ async def handle_connect_page_request(
     if clean_path == "api/users/remove":
         return await _handle_remove_user_request(provider, request)
     if clean_path == "api/party/start":
-        if not provider.is_party_mode_enabled():
-            return web.json_response(
-                {"error": "Party Mode is disabled in provider settings"},
-                status=403,
-                headers=NO_STORE_HEADERS,
-            )
-        return web.json_response(await provider.create_party_session(), headers=NO_STORE_HEADERS)
+        try:
+            session = await provider.party.create_session()
+        except MusicAssistantError as err:
+            status = 403 if "disabled" in str(err).lower() else 400
+            return web.json_response({"error": str(err)}, status=status, headers=NO_STORE_HEADERS)
+        return web.json_response(session, headers=NO_STORE_HEADERS)
     if clean_path == "api/party/revoke":
-        return web.json_response(await provider.revoke_party_session(), headers=NO_STORE_HEADERS)
-    ok = await provider.sync_bot_profile()
-    return web.json_response({"ok": ok}, headers=NO_STORE_HEADERS)
+        try:
+            revoked = await provider.party.revoke_session()
+        except MusicAssistantError as err:
+            return web.json_response({"error": str(err)}, status=400, headers=NO_STORE_HEADERS)
+        return web.json_response(revoked, headers=NO_STORE_HEADERS)
+    if clean_path == "api/sync-bot":
+        ok = await provider.sync_bot_profile()
+        return web.json_response({"ok": ok}, headers=NO_STORE_HEADERS)
+    return web.Response(status=404, text="Not found", headers=NO_STORE_HEADERS)
+
+
+async def handle_connect_page_request(
+    provider: TelegramProvider,
+    request: web.Request,
+    path: str,
+) -> web.StreamResponse:
+    """Serve the ``Telegram Connect`` provider page HTML and JSON API endpoints."""
+    current_user = get_current_user()
+    if current_user is not None and current_user.role != UserRole.ADMIN:
+        return web.json_response(
+            {"error": "Admin privileges required"},
+            status=403,
+            headers=NO_STORE_HEADERS,
+        )
+
+    clean_path = path.strip("/")
+    if clean_path in ("", "index.html"):
+        if request.method not in ("GET", "HEAD"):
+            return _method_not_allowed("GET, HEAD")
+        return web.Response(
+            text=CONNECT_PAGE_HTML,
+            content_type="text/html",
+            headers=NO_STORE_HEADERS,
+        )
+
+    if clean_path == "api/status":
+        if request.method != "GET":
+            return _method_not_allowed("GET")
+        snapshot = provider.get_status_snapshot()
+        snapshot["party"] = (
+            await provider.party.get_status()
+            if provider.is_party_mode_enabled()
+            else {"active": False, "code": ""}
+        )
+        return web.json_response(snapshot, headers=NO_STORE_HEADERS)
+
+    post_routes = {
+        "api/diagnostics",
+        "api/invite",
+        "api/users/remove",
+        "api/sync-bot",
+        "api/party/start",
+        "api/party/revoke",
+    }
+    if clean_path not in post_routes:
+        return web.Response(status=404, text="Not found", headers=NO_STORE_HEADERS)
+    if request.method != "POST":
+        return _method_not_allowed("POST")
+    return await _handle_connect_post(provider, request, clean_path)

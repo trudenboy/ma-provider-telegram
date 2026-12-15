@@ -34,7 +34,7 @@ Clicking **Run Diagnostics** (`GET <mount_path>/connect/api/diagnostics`) checks
 
 ### 4. Party Mode (Guest Access)
 
-- **Start Party Code (`POST .../api/party/start`):** When `enable_party_mode` is enabled, creates or displays the active Music Assistant `GUEST` join code and shareable `t.me/<bot>?start=party_<code>` link.
+- **Start Party Code (`POST .../api/party/start`):** When `enable_party_mode` is enabled, reuses Music Assistant's active `party` plugin join code when available (otherwise generates a dedicated guest join code) and displays both Telegram (`t.me/<bot>?start=party_<code>`) and **Open Web Party** share links.
 - **Revoke Guests (`POST .../api/party/revoke`):** Immediately invalidates all active party join codes and disconnects guest sessions.
 
 ### 5. Bot Menu & Command Sync

@@ -17,14 +17,13 @@ This file summarizes project-specific architecture and rules for `ma-provider-te
 - `provider/setup_flow.py` — 3-step MA 2.11 setup flow (`credentials`, `pairing`, `connection`) with 1-click Telegram pairing
 - `provider/bot_api.py` — `TelegramBotClient` and `validate_webapp_init_data` (`WebAppData` HMAC-SHA256)
 - `provider/auth_bridge.py` — exchanges verified Telegram `initData` or Party Mode `join_code` for MA JWTs
-- `provider/chat.py` — Telegram chat slash-commands (`/start`, `/now`, `/players`, `/search`, `/status`, `/invite`, `/party`, `/widget`) and `callback_query` dispatcher
-- `provider/party.py` — Party Mode session manager backed by `music_assistant.helpers.guest_access`
-- `provider/widgets.py` — Bot API 10.4 Now Playing HTML Widget template (`<= 32 KiB`), debounced event-driven updates, and `widget_query` handler
-- `provider/connect_page.py` — Built-in **Telegram Connect** provider page UI & API (`handle_page_request`)
+- `provider/chat.py` — unified `ChatSession` (with `PlayerSnapshot` and `extract_player_snapshot`), slash-commands (`/start`, `/now`, `/players`, `/transfer`, `/search`, `/status`, `/invite`, `/party`, `/widget`), compact indexed inline pickers, and Bot API 10.4 Now Playing live widgets / cards
+- `provider/party.py` — `PartyAccess` session & rate-limit manager backed by `music_assistant.helpers.guest_access`
+- `provider/connect_page.py` — Admin-only (`config.providers.write`) **Telegram Connect** provider page UI & API (`handle_page_request`)
 - `provider/config.py` — de-literalized `ConfigEntry` definitions (`label=None`, `description=None`)
 - `provider/constants.py` — config keys, defaults, `normalize_mount_path`, `parse_allowed_user_ids`, `resolve_miniapp_url`, `diagnose_publish_ip`
 - `provider/strings.json` & `provider/translations/ru_RU.json` — canonical UI labels, descriptions, setup guides, and Russian localization
-- `provider/miniapp/` — Telegram Mini App SPA (`index.html`, `app.css`, `webrtc.js`, `sendspin.js`, `app.js`)
+- `provider/miniapp/` — Telegram Mini App ES-module SPA (`index.html`, `assets.json`, `app.css`, `transport.js`, `webrtc.js`, solo foreground `sendspin.js`, `app.js`)
 - `docs-site/` — Astro/Starlight documentation (EN + RU) + `scripts/copy-miniapp.mjs` static Mini App bundle for GitHub Pages
 - `tests/` — Python unit tests using rewrite-safe `from provider.<module> import ...` imports, plus `tests/js/miniapp.test.mjs` (`node --test`)
 - `SPEC.md` — full Variant C architectural specification and 4-phase roadmap

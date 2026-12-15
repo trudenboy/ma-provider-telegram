@@ -7,11 +7,11 @@ The Telegram Mini App provides a mobile-first Music Assistant remote inside Tele
 
 ## Interface Overview
 
-- **Player Picker:** Select any Music Assistant speaker or sync group.
-- **Listen Here (In-App Sendspin):** Toggle foreground audio playback directly inside the Mini App window (`sendspin.js`, controlled by `enable_sendspin`).
+- **Player Picker & Queue Transfer:** Select any Music Assistant speaker or sync group, identify your phone cleanly with a pinned **This device** badge and persistent custom device rename (`Telegram · <Name> (<Platform> · #<id>)`), or transfer the active queue (`⇄`) to another available speaker.
+- **Listen Here (In-App Sendspin):** Toggle foreground audio playback directly inside the Mini App window (`sendspin.js`, controlled by `enable_sendspin`), including Party Mode listen-in synchronization when active.
 - **Now Playing:** Album artwork, track/artist metadata, play/pause toggle, previous/next skip, seek bar, volume slider, and tactile press/loading feedback.
-- **Queue:** Inspect upcoming tracks and jump or manage playback.
-- **Search & Recently Played:** Search your Music Assistant library and trigger tracks immediately.
+- **Queue:** Inspect upcoming tracks, see **Guest** / **Boosted** badges in Party Mode, boost tracks, jump playback, or tap **Transfer** to move the queue to another speaker.
+- **Search & Recently Played:** Search your Music Assistant library and trigger tracks immediately (or request/boost tracks as a Party guest with live rate-limit token tracking).
 - **Persistent Mini-Player Bar:** Quick transport controls visible across tabs.
 
 ## Dual Transport Architecture
@@ -26,7 +26,7 @@ The Telegram Mini App provides a mobile-first Music Assistant remote inside Tele
 1. Telegram passes signed `Telegram.WebApp.initData` to the Mini App.
 2. The Mini App sends `initData` in the **`X-Telegram-Init-Data`** HTTP header to `POST <mount_path>/auth` (avoiding empty HTTP body limitations inside MA's `WebRTCGateway._handle_http_proxy_request`).
 3. `provider/auth_bridge.py` verifies the HMAC-SHA256 signature using `"WebAppData"` and your `bot_token`, checks `auth_date` freshness, enforces `allowed_user_ids` (fail-closed), revokes older tokens for that Telegram user, and mints a short-lived Music Assistant JWT (`ma-tg-<user_id>`).
-4. **Party Mode Guest Join:** Guests arriving with `#join=<code>`, `?join=<code>`, or `start_param=party_<code>` (or entering a join code in the sign-in overlay) exchange the code via `POST <mount_path>/party/join` (`X-Telegram-Join-Code` header) for a scoped `GUEST` JWT without being added to `allowed_user_ids`.
+4. **Party Mode Guest Join & Controls:** Guests arriving with `#join=<code>`, `?join=<code>`, or `start_param=party_<code>` (or entering a join code in the sign-in overlay) exchange the code via `POST <mount_path>/party/join` (`X-Telegram-Join-Code` header) for a scoped `GUEST` JWT without being added to `allowed_user_ids`. When Music Assistant's built-in `party` plugin is active, the Mini App automatically enables a guest Party Mode interface with Add / Boost / Skip controls, **Guest** and **Boosted** queue badges, live rate-limit token counts, and Sendspin listen-in support.
 5. The Mini App caches the JWT and `Remote ID` in `Telegram.WebApp.SecureStorage` (Bot API 9.0) with `localStorage` fallback, and persists the Sendspin `client_id` in `DeviceStorage`. When opened in a standard browser outside Telegram, users can fall back to MA `/auth/login`.
 
 ## Telegram Platform Details & Caching

@@ -247,7 +247,7 @@ async def test_chat_commands_and_callbacks(mock_mass: MagicMock) -> None:
         assert send_mock.await_args is not None
         assert (
             send_mock.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
-            == "pl:pl_1"
+            == "pl:0"
         )
 
         await provider._handle_update(

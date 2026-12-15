@@ -8,17 +8,18 @@ import zlib
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 from music_assistant_models.enums import EventType, PlaybackState
 
 from provider import setup as provider_setup
 from provider.bot_api import TelegramAPIError
+from provider.chat import NOW_PLAYING_WIDGET_HTML, extract_player_snapshot
 from provider.constants import (
     CONF_ALLOWED_USER_IDS,
     CONF_BOT_TOKEN,
     CONF_ENABLE_WIDGETS,
     WIDGET_MAX_HTML_BYTES,
 )
-from provider.widgets import NOW_PLAYING_WIDGET_HTML
 
 from .conftest import make_manifest, make_provider_config
 
@@ -175,7 +176,7 @@ async def test_widget_lifecycle_query_and_event_updates(mock_mass: MagicMock) ->
         ),
     ):
         await provider.handle_async_init()
-        provider._widget_manager._debounce_seconds = 0.02
+        provider.chat_session._debounce_seconds = 0.02
         try:
             assert len(callbacks) == 1
 
@@ -238,6 +239,13 @@ async def test_widget_lifecycle_query_and_event_updates(mock_mass: MagicMock) ->
             pushed = json.loads(edit_widget_mock.await_args.args[2])
             assert pushed["volume"] == 70
 
+            # Transient ClientError keeps widget tracked
+            speaker.volume_level = 72
+            edit_widget_mock.side_effect = aiohttp.ClientError("network blip")
+            callbacks[0](MagicMock(event=EventType.PLAYER_UPDATED, object_id="pl_w1"))
+            await asyncio.sleep(0.05)
+            assert provider.chat_session.has_active_widget(42) is True
+
             # Deleted/blocked widget (400/403) is evicted cleanly
             speaker.volume_level = 75
             edit_widget_mock.side_effect = TelegramAPIError(
@@ -245,7 +253,167 @@ async def test_widget_lifecycle_query_and_event_updates(mock_mass: MagicMock) ->
             )
             callbacks[0](MagicMock(event=EventType.PLAYER_UPDATED, object_id="pl_w1"))
             await asyncio.sleep(0.05)
-            assert 42 not in provider._widget_manager._active_widgets
+            assert provider.chat_session.has_active_widget(42) is False
         finally:
             await provider.unload()
             assert callbacks == []
+
+
+def test_extract_player_snapshot_reads_active_queue_and_corrected_elapsed(
+    mock_mass: MagicMock,
+) -> None:
+    """``extract_player_snapshot`` reads ``get_active_queue`` and ``corrected_elapsed_time``."""
+    p1 = MagicMock(
+        player_id="pl_snap",
+        display_name="Study",
+        name="Study",
+        active_source="q_snap",
+        playback_state=PlaybackState.PLAYING,
+        volume_level=45,
+        current_media=MagicMock(title="Time", artist="Pink Floyd"),
+    )
+    mock_mass.players.all_players.return_value = [p1]
+    q1 = MagicMock(queue_id="q_snap", corrected_elapsed_time=83.4, elapsed_time=10.0)
+    q1.current_item = MagicMock(duration=413)
+    mock_mass.player_queues = MagicMock(get=MagicMock(return_value=q1))
+
+    snap = extract_player_snapshot(mock_mass, player_id="pl_snap")
+    assert snap is not None
+    assert snap.elapsed == 83
+    assert snap.duration == 413
+
+
+async def test_long_player_ids_picker_and_active_widget_sync(mock_mass: MagicMock) -> None:
+    """Long player IDs fit compact callback indices and sync live widget player selection."""
+    long_id_1 = "media_player." + "living_room_sonos_" * 4
+    long_id_2 = "media_player." + "kitchen_arc_speaker_" * 4
+    assert len(f"xfer:{long_id_2}".encode()) > 64
+
+    p1 = MagicMock(
+        player_id=long_id_1,
+        display_name="Living Sonos",
+        name="Living Sonos",
+        available=True,
+        active_source="q_long_1",
+        playback_state=PlaybackState.PLAYING,
+        volume_level=45,
+        current_media=MagicMock(title="Time", artist="Pink Floyd"),
+    )
+    p2 = MagicMock(
+        player_id=long_id_2,
+        display_name="Kitchen Arc",
+        name="Kitchen Arc",
+        available=True,
+        active_source="q_long_2",
+        playback_state=PlaybackState.PAUSED,
+        volume_level=30,
+        current_media=MagicMock(title="Money", artist="Pink Floyd"),
+    )
+    mock_mass.players.all_players.return_value = [p1, p2]
+    mock_mass.player_queues = MagicMock(
+        transfer_queue=AsyncMock(), get=MagicMock(return_value=None)
+    )
+
+    provider = await provider_setup(
+        mock_mass,
+        make_manifest(),
+        make_provider_config(
+            {
+                CONF_BOT_TOKEN: "123:ABC",
+                CONF_ALLOWED_USER_IDS: "42",
+                CONF_ENABLE_WIDGETS: True,
+            }
+        ),
+    )
+
+    send_msg_mock = AsyncMock(return_value={"message_id": 88})
+    edit_msg_mock = AsyncMock(return_value=True)
+    send_widget_mock = AsyncMock(side_effect=TelegramAPIError("sendWidget", 400, "Unsupported"))
+    answer_cb_mock = AsyncMock(return_value=True)
+
+    with (
+        patch(
+            "provider.provider.TelegramBotClient.get_me",
+            new=AsyncMock(return_value={"username": "w_bot"}),
+        ),
+        patch("provider.provider.TelegramBotClient.get_updates", side_effect=_fake_get_updates),
+        patch("provider.provider.TelegramBotClient.send_message", new=send_msg_mock),
+        patch("provider.provider.TelegramBotClient.edit_message_text", new=edit_msg_mock),
+        patch("provider.provider.TelegramBotClient.send_widget", new=send_widget_mock),
+        patch("provider.provider.TelegramBotClient.answer_callback_query", new=answer_cb_mock),
+        patch("provider.provider.TelegramBotClient.set_my_commands", new=AsyncMock()),
+        patch("provider.provider.TelegramBotClient.set_chat_menu_button", new=AsyncMock()),
+    ):
+        await provider.handle_async_init()
+        try:
+            # Start live fallback card on p1
+            await provider._handle_update(
+                {
+                    "update_id": 1,
+                    "message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "/widget"},
+                }
+            )
+            assert provider.chat_session.is_live_message(42, 88) is True
+
+            # /players builds compact <=64B callback_data and switching syncs tracked live card
+            send_msg_mock.reset_mock()
+            await provider._handle_update(
+                {
+                    "update_id": 2,
+                    "message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "/players"},
+                }
+            )
+            assert send_msg_mock.await_args is not None
+            kb = send_msg_mock.await_args.kwargs["reply_markup"]["inline_keyboard"]
+            assert kb[1][0]["callback_data"] == "pl:1"
+            assert len(kb[1][0]["callback_data"].encode()) <= 64
+
+            edit_msg_mock.reset_mock()
+            await provider._handle_update(
+                {
+                    "update_id": 3,
+                    "callback_query": {
+                        "id": "cb_p2",
+                        "from": {"id": 42},
+                        "data": "pl:1",
+                        "message": {"chat": {"id": 42}, "message_id": 99},
+                    },
+                }
+            )
+            assert provider.chat_session.resolve_chat_player(provider, 42).player_id == long_id_2
+            assert any(
+                c.args[1] == 88 and "Kitchen Arc" in c.args[2]
+                for c in edit_msg_mock.await_args_list
+            )
+
+            send_msg_mock.reset_mock()
+            await provider._handle_update(
+                {
+                    "update_id": 4,
+                    "message": {"from": {"id": 42}, "chat": {"id": 42}, "text": "/transfer"},
+                }
+            )
+            assert send_msg_mock.await_args is not None
+            xfer_kb = send_msg_mock.await_args.kwargs["reply_markup"]["inline_keyboard"]
+            assert xfer_kb[0][0]["callback_data"] == "xfer:0"
+            assert len(xfer_kb[0][0]["callback_data"].encode()) <= 64
+
+            edit_msg_mock.reset_mock()
+            await provider._handle_update(
+                {
+                    "update_id": 5,
+                    "callback_query": {
+                        "id": "cb_x1",
+                        "from": {"id": 42},
+                        "data": "xfer:0",
+                        "message": {"chat": {"id": 42}, "message_id": 100},
+                    },
+                }
+            )
+            assert provider.chat_session.resolve_chat_player(provider, 42).player_id == long_id_1
+            assert any(
+                c.args[1] == 88 and "Living Sonos" in c.args[2]
+                for c in edit_msg_mock.await_args_list
+            )
+        finally:
+            await provider.unload()

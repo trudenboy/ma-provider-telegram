@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import logging
 import secrets
 import time
@@ -13,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from aiohttp import web
+from music_assistant_models.auth import Scope
 from music_assistant_models.errors import MusicAssistantError, SetupFailedError
 
 from music_assistant.models.plugin import PluginProvider
@@ -23,7 +25,7 @@ from .auth_bridge import (
     exchange_join_code_for_token,
 )
 from .bot_api import TelegramAPIError, TelegramBotClient
-from .chat import TelegramChatHandler
+from .chat import ChatSession
 from .config import build_config_entries
 from .connect_page import handle_connect_page_request
 from .constants import (
@@ -53,8 +55,7 @@ from .constants import (
     remove_allowed_user_id,
     resolve_miniapp_url,
 )
-from .party import PartySessionManager
-from .widgets import NowPlayingWidgetManager
+from .party import PartyAccess
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -64,12 +65,53 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 MINIAPP_DIR = Path(__file__).resolve().parent / "miniapp"
 MINIAPP_INDEX_PATH = MINIAPP_DIR / "index.html"
-MINIAPP_ASSETS: dict[str, tuple[str, str]] = {
-    "/app.css": ("app.css", "text/css"),
-    "/webrtc.js": ("webrtc.js", "application/javascript"),
-    "/sendspin.js": ("sendspin.js", "application/javascript"),
-    "/app.js": ("app.js", "application/javascript"),
-}
+MINIAPP_ASSETS_MANIFEST_PATH = MINIAPP_DIR / "assets.json"
+NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+
+
+def _read_miniapp_bundle(sendspin_enabled: bool) -> tuple[str, dict[str, tuple[str, str]]]:
+    """
+    Load Mini App HTML and static assets with SHA-256 cache-busting queries.
+
+    :param sendspin_enabled: Whether Sendspin browser playout is enabled.
+    """
+    manifest = json.loads(MINIAPP_ASSETS_MANIFEST_PATH.read_text(encoding="utf-8"))
+    assets: list[dict[str, str]] = manifest.get("assets", [])
+    miniapp_html = MINIAPP_INDEX_PATH.read_text(encoding="utf-8")
+
+    raw_contents: dict[str, str] = {}
+    hashes: dict[str, str] = {}
+    for entry in assets:
+        filename = entry["file"]
+        raw = (MINIAPP_DIR / filename).read_text(encoding="utf-8")
+        raw_contents[filename] = raw
+        hashes[filename] = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:10]
+
+    loaded_assets: dict[str, tuple[str, str]] = {}
+    for entry in assets:
+        filename = entry["file"]
+        content_type = entry["content_type"]
+        content = raw_contents[filename]
+        if filename.endswith(".js"):
+            for dep in assets:
+                dep_file = dep["file"]
+                if dep_file.endswith(".js") and dep_file != filename:
+                    content = content.replace(
+                        f"./{dep_file}",
+                        f"./{dep_file}?v={hashes[dep_file]}",
+                    )
+            hashes[filename] = hashlib.sha256(content.encode("utf-8")).hexdigest()[:10]
+        loaded_assets[f"/{filename}"] = (content, content_type)
+        miniapp_html = miniapp_html.replace(f"./{filename}", f"./{filename}?v={hashes[filename]}")
+
+    sendspin_flag = "true" if sendspin_enabled else "false"
+    miniapp_html = miniapp_html.replace(
+        '<meta name="ma-sendspin-enabled" content="true" />',
+        f'<meta name="ma-sendspin-enabled" content="{sendspin_flag}" />',
+    )
+    return miniapp_html, loaded_assets
+
+
 TELEGRAM_WEBAPP_JS_URL = "https://telegram.org/js/telegram-web-app.js"
 FALLBACK_WEBAPP_JS_SHIM = """(function () {
   if (window.Telegram && window.Telegram.WebApp) return;
@@ -113,9 +155,9 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
     _miniapp_assets: dict[str, tuple[str, str]] | None = None
     _telegram_js: str | None = None
     _pending_invites: dict[str, float]
-    _chat_handler: TelegramChatHandler
-    _party_manager: PartySessionManager
-    _widget_manager: NowPlayingWidgetManager
+    _chat: ChatSession
+    _party: PartyAccess
+    _unregister_api_commands: list[Any]
 
     @property
     def bot_client(self) -> TelegramBotClient | None:
@@ -128,14 +170,21 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         return self._bot_username
 
     @property
-    def chat_handler(self) -> TelegramChatHandler:
-        """Return the active chat command and callback handler."""
-        return self._chat_handler
+    def chat_session(self) -> ChatSession:
+        """Return the active chat command, player selection, and live-widget session."""
+        return self._chat
 
     @property
-    def widget_manager(self) -> NowPlayingWidgetManager:
-        """Return the active Bot API 10.4 Now Playing widget manager."""
-        return self._widget_manager
+    def party(self) -> PartyAccess:
+        """Return the deepened Party Mode access module."""
+        if not hasattr(self, "_party"):
+            self._party = PartyAccess(
+                self.mass,
+                get_bot_username=lambda: self._bot_username,
+                get_miniapp_url=lambda: self._resolve_effective_miniapp()[1],
+                is_enabled=self.is_party_mode_enabled,
+            )
+        return self._party
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Return Config entries to configure this provider."""
@@ -180,20 +229,9 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         username = bot_profile.get("username")
         self._bot_username = str(username) if username else None
 
-        miniapp_html = await asyncio.to_thread(MINIAPP_INDEX_PATH.read_text, encoding="utf-8")
-        loaded_assets: dict[str, tuple[str, str]] = {}
-        for route_suffix, (filename, content_type) in MINIAPP_ASSETS.items():
-            asset_text = await asyncio.to_thread(
-                (MINIAPP_DIR / filename).read_text,
-                encoding="utf-8",
-            )
-            loaded_assets[route_suffix] = (asset_text, content_type)
-            asset_hash = hashlib.sha256(asset_text.encode("utf-8")).hexdigest()[:10]
-            miniapp_html = miniapp_html.replace(f"./{filename}", f"./{filename}?v={asset_hash}")
-        sendspin_flag = "true" if self.is_sendspin_enabled() else "false"
-        miniapp_html = miniapp_html.replace(
-            '<meta name="ma-sendspin-enabled" content="true" />',
-            f'<meta name="ma-sendspin-enabled" content="{sendspin_flag}" />',
+        miniapp_html, loaded_assets = await asyncio.to_thread(
+            _read_miniapp_bundle,
+            self.is_sendspin_enabled(),
         )
         self._miniapp_html = miniapp_html
         self._miniapp_assets = loaded_assets
@@ -203,11 +241,32 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
             method="*",
         )
         self._pending_invites = {}
-        self._chat_handler = TelegramChatHandler()
-        self._party_manager = PartySessionManager()
-        self._widget_manager = NowPlayingWidgetManager()
+        self._party = PartyAccess(
+            self.mass,
+            get_bot_username=lambda: self._bot_username,
+            get_miniapp_url=lambda: self._resolve_effective_miniapp()[1],
+            is_enabled=self.is_party_mode_enabled,
+        )
+        self._unregister_api_commands = []
+        register_api = getattr(self.mass, "register_api_command", None)
+        if callable(register_api):
+            self._unregister_api_commands.append(
+                register_api(
+                    "telegram/party/add_to_queue",
+                    self._party.add_to_queue,
+                    required_scope=Scope.QUEUES_READ,
+                )
+            )
+            self._unregister_api_commands.append(
+                register_api(
+                    "telegram/party/boost_queue_item",
+                    self._party.boost_queue_item,
+                    required_scope=Scope.QUEUES_READ,
+                )
+            )
+        self._chat = ChatSession()
         if self.is_widgets_enabled():
-            self._widget_manager.start(self)
+            self._chat.start(self)
         self._poll_task = self.mass.create_task(self._run_polling_loop())
         await self.sync_bot_profile()
         LOGGER.info(
@@ -229,16 +288,19 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
             self._unregister_routes()
             self._unregister_routes = None
 
+        for unregister in getattr(self, "_unregister_api_commands", []):
+            if callable(unregister):
+                unregister()
+        self._unregister_api_commands = []
+
         self._bot_client = None
         self._bot_token = ""
         self._bot_username = None
         self._miniapp_assets = None
         self._telegram_js = None
         self._pending_invites = {}
-        if hasattr(self, "_chat_handler"):
-            self._chat_handler.reset()
-        if hasattr(self, "_widget_manager"):
-            self._widget_manager.stop()
+        if hasattr(self, "_chat"):
+            self._chat.reset()
 
     async def handle_page_request(self, request: web.Request, path: str) -> web.StreamResponse:
         """Serve the ``Telegram Connect`` provider page UI and management API."""
@@ -291,13 +353,18 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         commands = [
             {"command": "start", "description": "Open Music Assistant"},
             {"command": "now", "description": "Now playing & inline controls"},
-            {"command": "widget", "description": "Live Now Playing HTML widget"},
             {"command": "players", "description": "Select active player"},
+            {"command": "transfer", "description": "Transfer queue to another player"},
             {"command": "search", "description": "Search and play music"},
             {"command": "status", "description": "Show bridge status"},
             {"command": "invite", "description": "Create 1-click user invite link"},
             {"command": "party", "description": "Manage Party Mode guest access"},
         ]
+        if self.is_widgets_enabled():
+            commands.insert(
+                2,
+                {"command": "widget", "description": "Live Now Playing widget (experimental)"},
+            )
         _, miniapp_url = self._resolve_effective_miniapp()
         menu_button: dict[str, Any] = (
             {
@@ -413,56 +480,22 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         return bool(self.get_config_value(CONF_ENABLE_PARTY_MODE, False))
 
     def is_widgets_enabled(self) -> bool:
-        """Return whether Bot API 10.4 HTML Widgets are enabled in provider config."""
-        return bool(self.get_config_value(CONF_ENABLE_WIDGETS, True))
+        """Return whether experimental Now Playing widgets are enabled in provider config."""
+        return bool(self.get_config_value(CONF_ENABLE_WIDGETS, False))
 
     def is_sendspin_enabled(self) -> bool:
         """Return whether in-app foreground Sendspin streaming is enabled."""
         return bool(self.get_config_value(CONF_ENABLE_SENDSPIN, True))
 
-    async def create_party_session(self) -> dict[str, Any]:
-        """Create or retrieve an active Party Mode join code and guest links."""
-        if not hasattr(self, "_party_manager"):
-            self._party_manager = PartySessionManager()
-        _, miniapp_url = self._resolve_effective_miniapp()
-        return await self._party_manager.create_party_session(
-            self.mass,
-            bot_username=self._bot_username,
-            miniapp_url=miniapp_url,
-        )
-
-    async def get_party_status(self) -> dict[str, Any]:
-        """Return current Party Mode session status and links."""
-        if not hasattr(self, "_party_manager"):
-            self._party_manager = PartySessionManager()
-        _, miniapp_url = self._resolve_effective_miniapp()
-        return await self._party_manager.get_party_status(
-            self.mass,
-            bot_username=self._bot_username,
-            miniapp_url=miniapp_url,
-        )
-
-    async def is_party_code_valid(self, code: str) -> bool:
-        """Return True if Party Mode is enabled and ``code`` is an active guest join code."""
-        if not self.is_party_mode_enabled():
-            return False
-        if not hasattr(self, "_party_manager"):
-            self._party_manager = PartySessionManager()
-        return await self._party_manager.is_party_code_valid(self.mass, code)
-
-    async def revoke_party_session(self) -> dict[str, int]:
-        """Revoke active Party Mode join codes and guest access tokens."""
-        if not hasattr(self, "_party_manager"):
-            self._party_manager = PartySessionManager()
-        return await self._party_manager.revoke_party_session(self.mass)
-
-    def _is_user_allowed(self, user_id: int | None) -> bool:
-        """Check whether a Telegram user ID is authorized (fail-closed)."""
-        return self.is_user_allowed(user_id)
-
     async def _handle_http_request(self, request: web.Request) -> web.StreamResponse:
         """Serve the Mini App shell, auth bridge, WebApp SDK script, and health check."""
-        rel_path = request.path.removeprefix(self._mount_path).rstrip("/")
+        raw_sub = request.path.removeprefix(self._mount_path)
+        if raw_sub in ("", "/", "/app/"):
+            return web.Response(
+                status=302,
+                headers={"Location": f"{self._mount_path}/app"},
+            )
+        rel_path = raw_sub.rstrip("/")
         if rel_path == "/auth":
             if request.method != "POST":
                 return web.Response(
@@ -517,18 +550,19 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
                 content_type="application/javascript",
                 headers={"Cache-Control": "public, max-age=3600"},
             )
-        if self._miniapp_assets and rel_path in self._miniapp_assets:
-            asset_text, content_type = self._miniapp_assets[rel_path]
+        asset_key = rel_path.removeprefix("/app") if rel_path.startswith("/app/") else rel_path
+        if self._miniapp_assets and asset_key in self._miniapp_assets:
+            asset_text, content_type = self._miniapp_assets[asset_key]
             return web.Response(
                 text=asset_text,
                 content_type=content_type,
-                headers={"Cache-Control": "no-store"},
+                headers=NO_STORE_HEADERS,
             )
-        if rel_path in ("", "/app"):
+        if rel_path == "/app":
             return web.Response(
                 text=self._miniapp_html,
                 content_type="text/html",
-                headers={"Cache-Control": "no-store"},
+                headers=NO_STORE_HEADERS,
             )
         return web.Response(status=404, text="Not found")
 
@@ -564,11 +598,17 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
                 allowed_user_ids=self._allowed_user_ids,
             )
         except TelegramAuthError as err:
+            LOGGER.warning("Telegram Mini App auth rejected (HTTP %s): %s", err.status, err.message)
             return web.json_response(
                 {"error": err.message},
                 status=err.status,
                 headers={"Cache-Control": "no-store"},
             )
+        LOGGER.info(
+            "Telegram Mini App auth succeeded (role=%s, tg_user=%s)",
+            payload.get("role"),
+            payload.get("telegram_user_id"),
+        )
         return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
     async def _handle_party_join_request(self, request: web.Request) -> web.StreamResponse:
@@ -686,17 +726,17 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
 
         callback_query = update.get("callback_query")
         if isinstance(callback_query, dict):
-            await self._chat_handler.handle_callback_query(self, callback_query)
+            await self._chat.handle_callback_query(self, callback_query)
             return
 
         widget_query = update.get("widget_query")
         if isinstance(widget_query, dict):
-            await self._widget_manager.handle_widget_query(self, widget_query)
+            await self._chat.handle_widget_query(self, widget_query)
             return
 
         message = update.get("message")
         if isinstance(message, dict):
-            await self._chat_handler.handle_message(self, message)
+            await self._chat.handle_message(self, message)
 
     def _prune_expired_invites(self) -> None:
         """Remove expired 1-click invite codes from memory."""

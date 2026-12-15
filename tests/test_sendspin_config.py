@@ -66,7 +66,10 @@ async def test_sendspin_flag_and_asset_route(
 
             html = await (await client.get("/telegram/app")).text()
             assert '<meta name="ma-sendspin-enabled" content="false"' in html
-            assert re.search(r"\./sendspin\.js\?v=[0-9a-f]{10}", html)
+            assert re.search(r'<script\s+type="module"\s+src="\./app\.js\?v=[0-9a-f]{10}"', html)
+
+            app_js = await (await client.get("/telegram/app.js")).text()
+            assert re.search(r"\./sendspin\.js\?v=[0-9a-f]{10}", app_js)
 
             js_resp = await client.get("/telegram/sendspin.js")
             assert js_resp.status == 200

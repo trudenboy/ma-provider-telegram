@@ -48,8 +48,8 @@
       "description": "Path prefix on Music Assistant's webserver where the Mini App shell, auth bridge, and health endpoint are served."
     },
     "enable_widgets": {
-      "label": "Enable Now Playing HTML Widgets",
-      "description": "Allow sending and updating interactive Bot API 10.4 Now Playing HTML Widgets in chat."
+      "label": "Enable Now Playing HTML Widgets (Experimental)",
+      "description": "Experimental: allow `/widget` for Bot API 10.4 Now Playing HTML Widgets (currently restricted by Telegram on production bots; falls back to an auto-updating live chat card)."
     },
     "enable_party_mode": {
       "label": "Enable Party Mode",

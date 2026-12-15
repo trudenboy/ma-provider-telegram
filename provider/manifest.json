@@ -13,7 +13,7 @@
   "has_setup_flow": true,
   "page": {
     "label": "Telegram Connect",
-    "scope": "providers.read",
+    "scope": "config.providers.write",
     "icon": "mdi-send"
   },
   "icon": "mdi-send"

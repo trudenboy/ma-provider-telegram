@@ -148,6 +148,10 @@ body {
   color: var(--accent);
 }
 
+.player-pill-state.is-offline {
+  color: #f87171;
+}
+
 .chevron {
   font-size: 0.85rem;
   color: var(--hint);
@@ -481,6 +485,16 @@ body {
   background: color-mix(in srgb, var(--accent) 16%, var(--secondary-bg));
 }
 
+.list-row.is-offline {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.list-row.is-offline:active {
+  transform: none;
+  background: var(--secondary-bg);
+}
+
 .row-thumb {
   width: 46px;
   height: 46px;
@@ -540,6 +554,129 @@ body {
   color: var(--accent-text);
 }
 
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.party-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: linear-gradient(135deg, #6366f1 0%, #a855f7 52%, #ec4899 100%);
+  color: #fff;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  flex-shrink: 0;
+}
+
+
+.party-banner-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.party-banner-info strong {
+  font-size: 0.92rem;
+  letter-spacing: 0.01em;
+}
+
+.party-tokens {
+  font-size: 0.76rem;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+#btnPartySkip {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-weight: 600;
+}
+
+.party-mode .transport-row,
+.party-mode .volume-row,
+.party-mode #miniPlayPause,
+.party-mode #btnClearQueue,
+.party-mode #btnTransferQueue,
+.party-mode #deviceNameBar {
+  display: none !important;
+}
+
+.party-mode .artwork-wrap {
+  box-shadow: 0 12px 34px rgba(139, 92, 246, 0.34);
+  border: 2px solid rgba(168, 85, 247, 0.45);
+}
+
+.party-mode #seekSlider {
+  pointer-events: none;
+  opacity: 0.9;
+}
+
+.party-mode #guestBadge {
+  background: linear-gradient(135deg, #6366f1, #ec4899);
+  color: #fff;
+}
+
+.party-guest-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+
+.party-cta-btn,
+.party-sec-btn {
+  flex: 1;
+  border: 0;
+  border-radius: 14px;
+  padding: 13px 14px;
+  font-size: 0.94rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.1s ease, opacity 0.15s ease;
+}
+
+.party-cta-btn {
+  background: linear-gradient(135deg, #6366f1, #a855f7, #ec4899);
+  color: #fff;
+}
+
+.party-sec-btn {
+  background: rgba(139, 92, 246, 0.16);
+  color: var(--text);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+}
+
+.party-cta-btn:active,
+.party-sec-btn:active {
+  transform: scale(0.97);
+}
+
+.queue-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: #8b5cf6;
+  color: #fff;
+  vertical-align: middle;
+}
+
+.queue-badge.boosted {
+  background: #f59e0b;
+  color: #111827;
+}
+
 .icon-btn.is-busy,
 .row-action.is-busy,
 .text-btn.is-busy,
@@ -574,9 +711,6 @@ body {
   transform: scale(0.985);
 }
 
-.mini-player[hidden] {
-  display: none !important;
-}
 
 .mini-thumb-wrap {
   width: 38px;
@@ -686,9 +820,6 @@ body {
   z-index: 20;
 }
 
-.sheet-backdrop[hidden],
-.auth-overlay[hidden],
-.toast[hidden],
 [hidden] {
   display: none !important;
 }
@@ -710,6 +841,54 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.device-name-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.device-name-bar input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--secondary-bg);
+  color: var(--text);
+  font-size: 0.86rem;
+  outline: none;
+}
+
+.this-device-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.16);
+  color: #10b981;
+  vertical-align: middle;
+}
+
+.offline-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  vertical-align: middle;
 }
 
 .auth-overlay {

@@ -1,11 +1,12 @@
-/* Music Assistant Telegram Mini App — Phase 2 Remote Control */
-(function () {
-  "use strict";
+/* Music Assistant Telegram Mini App */
+import { createStorageAdapter, TransportSession } from "./transport.js";
+import { MaSendspinPlayer, resolveDeviceName } from "./sendspin.js";
 
-  const TOKEN_KEY = "ma_tg_token";
+const TOKEN_KEY = "ma_tg_token";
   const PLAYER_KEY = "ma_tg_player_id";
   const REMOTE_ID_KEY = "ma_tg_remote_id";
   const SENDSPIN_CLIENT_KEY = "ma_tg_sendspin_client_id";
+  const SENDSPIN_NAME_KEY = "ma_tg_sendspin_device_name";
   const MAX_IMAGE_CACHE = 80;
 
   function parseHashConfig(hashStr, searchStr, startParam) {
@@ -31,6 +32,98 @@
     return { rid: rid, mount: mount, joinCode: joinCode };
   }
 
+  function createPartyTokenBucket(limit, refillMinutes, nowMs) {
+    const now = typeof nowMs === "number" ? nowMs : Date.now();
+    const numericLimit = Number(limit) || 0;
+    const capped = numericLimit > 0 ? Math.floor(numericLimit) : 0;
+    const refill = capped > 0 ? Math.max(0, Number(refillMinutes) || 0) : 0;
+    return {
+      remaining: capped,
+      limit: capped,
+      refillMinutes: refill,
+      lastRefillMs: now,
+    };
+  }
+
+  function refreshPartyTokenBucket(bucket, nowMs) {
+    if (!bucket) return null;
+    const now = typeof nowMs === "number" ? nowMs : Date.now();
+    let remaining = bucket.remaining;
+    let lastRefillMs = bucket.lastRefillMs;
+    if (bucket.limit > 0 && bucket.refillMinutes > 0 && now > lastRefillMs) {
+      const intervalMs = bucket.refillMinutes * 60000;
+      const gained = Math.floor((now - lastRefillMs) / intervalMs);
+      if (gained > 0) {
+        remaining = Math.min(bucket.limit, remaining + gained);
+        lastRefillMs += gained * intervalMs;
+      }
+    }
+    return {
+      remaining: remaining,
+      limit: bucket.limit,
+      refillMinutes: bucket.refillMinutes,
+      lastRefillMs: lastRefillMs,
+    };
+  }
+
+  function consumePartyToken(bucket, nowMs) {
+    const updated = refreshPartyTokenBucket(bucket, nowMs);
+    if (!updated) {
+      return { allowed: true, bucket: null };
+    }
+    if (updated.remaining > 0) {
+      return {
+        allowed: true,
+        bucket: {
+          remaining: updated.remaining - 1,
+          limit: updated.limit,
+          refillMinutes: updated.refillMinutes,
+          lastRefillMs: updated.lastRefillMs,
+        },
+      };
+    }
+    return { allowed: false, bucket: updated };
+  }
+
+  function resolvePartyUiMode(authUser) {
+    const isGuest = Boolean(authUser && authUser.role === "guest");
+    return {
+      partyUi: isGuest,
+      maPartyPlugin: Boolean(isGuest && authUser.username === "party_guest"),
+    };
+  }
+
+  function shouldActivateMaPartyUi(authUser) {
+    return resolvePartyUiMode(authUser).maPartyPlugin;
+  }
+
+  function shouldUpgradeGuestSessionToTelegramUser(opts) {
+    return Boolean(opts && !opts.joinCode && opts.isGuest && opts.hasInitData);
+  }
+
+  function isPlayerAvailable(player) {
+    return Boolean(
+      player && player.player_id && player.available !== false && player.enabled !== false
+    );
+  }
+
+  function sortPlayersForPicker(players, ownClientId) {
+    if (!Array.isArray(players)) return [];
+    return players.slice().sort(function (a, b) {
+      const aAvail = isPlayerAvailable(a);
+      const bAvail = isPlayerAvailable(b);
+      if (aAvail !== bAvail) return aAvail ? -1 : 1;
+      if (ownClientId) {
+        const aOwn = a && a.player_id === ownClientId;
+        const bOwn = b && b.player_id === ownClientId;
+        if (aOwn !== bOwn) return aOwn ? -1 : 1;
+      }
+      const an = ((a && (a.display_name || a.name || a.player_id)) || "").toLowerCase();
+      const bn = ((b && (b.display_name || b.name || b.player_id)) || "").toLowerCase();
+      return an.localeCompare(bn);
+    });
+  }
+
   const tgStartParam =
     typeof window !== "undefined" &&
     window.Telegram &&
@@ -47,22 +140,14 @@
       ? hashConfig.mount || "/telegram"
       : currentPath.replace(/\/(?:app)?\/?$/, "") || "/telegram";
 
+  const transportMode = hashConfig.rid || isHostedStatic ? "webrtc" : "direct";
+
   const state = {
     tg: null,
-    token: "",
-    remoteId: hashConfig.rid,
-    joinCode: hashConfig.joinCode,
     isGuest: false,
-    transportMode: hashConfig.rid || isHostedStatic ? "webrtc" : "direct",
-    transport: null,
-    ws: null,
     connected: false,
     authenticated: false,
-    msgSeq: 0,
-    pending: new Map(),
     imageCache: new Map(),
-    reconnectDelay: 1000,
-    reconnectTimer: null,
     players: [],
     queues: new Map(),
     queueItems: [],
@@ -73,14 +158,93 @@
     draggingVol: false,
     elapsedTimer: null,
     toastTimer: null,
-    authRetried: false,
     currentTab: "viewPlayer",
     playbackBusy: false,
     inForeground: true,
     sendspinEnabled: true,
     sendspinPlayer: null,
     sendspinClientId: "",
+    customDeviceName: "",
+    playerSheetMode: "select",
+    partyModeActive: false,
+    maPartyPluginActive: false,
+    partyConfig: null,
+    partyPlayerId: "",
+    partyBuckets: { add: null, boost: null, skip: null },
   };
+
+  const storage = createStorageAdapter({
+    getTg: function () {
+      return state.tg;
+    },
+  });
+
+  const session = new TransportSession({
+    mode: transportMode,
+    mountBase: mountBase,
+    storage: storage,
+    tokenKey: TOKEN_KEY,
+    remoteIdKey: REMOTE_ID_KEY,
+    initialRemoteId: hashConfig.rid,
+    initialJoinCode: hashConfig.joinCode,
+    getInitData: function () {
+      return (state.tg && state.tg.initData) || "";
+    },
+    getWsUrl: function () {
+      const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
+      return wsProto + location.host + "/ws";
+    },
+    getSendspinWsUrl: function () {
+      const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
+      return wsProto + location.host + "/sendspin";
+    },
+    shouldUpgradeGuest: shouldUpgradeGuestSessionToTelegramUser,
+    onStatus: function (status) {
+      state.connected = session.connected;
+      state.authenticated = session.authenticated;
+      setConnStatus(status);
+    },
+    onEvent: function (eventName, objectId, data) {
+      handleServerEvent(eventName, objectId, data);
+    },
+    onAuthRequired: function (message) {
+      state.connected = session.connected;
+      state.authenticated = session.authenticated;
+      showAuthOverlay(message);
+    },
+    onAuthenticated: async function ({ user, isGuest }) {
+      state.connected = true;
+      state.authenticated = true;
+      state.isGuest = isGuest;
+      const partyMode = resolvePartyUiMode(user);
+      state.partyModeActive = partyMode.partyUi;
+      state.maPartyPluginActive = partyMode.maPartyPlugin;
+      if (el.guestBadge) setVisible(el.guestBadge, state.isGuest);
+      hideAuthOverlay();
+      detectSendspinAvailability();
+      if (partyMode.maPartyPlugin) {
+        await loadPartyModeConfig();
+      } else {
+        state.partyConfig = null;
+        state.partyBuckets = { add: null, boost: null, skip: null };
+      }
+      applyPartyModeUI();
+      renderPartyBanner();
+    },
+    onReady: function () {
+      return refreshAllState();
+    },
+    onDisconnected: function () {
+      state.connected = false;
+      state.authenticated = false;
+    },
+    onForegroundRefresh: function () {
+      return refreshAllState();
+    },
+    onToast: function (msg, variant) {
+      showToast(msg, variant);
+    },
+  });
 
   const el = {};
 
@@ -94,6 +258,16 @@
       "btnListenHere",
       "sendspinBanner",
       "sendspinStatusText",
+      "partyBanner",
+      "partyTitleText",
+      "partyTokensText",
+      "btnPartySkip",
+      "partyGuestActions",
+      "btnPartyRequestSong",
+      "btnPartyViewQueue",
+      "tabLabelPlayer",
+      "tabLabelQueue",
+      "tabLabelSearch",
       "artImg",
       "artFallback",
       "trackTitle",
@@ -116,6 +290,7 @@
       "volSlider",
       "volLabel",
       "queueHeader",
+      "btnTransferQueue",
       "btnClearQueue",
       "queueList",
       "searchInput",
@@ -131,6 +306,10 @@
       "miniIconPause",
       "miniSpinner",
       "playerSheet",
+      "playerSheetTitle",
+      "deviceNameBar",
+      "deviceNameInput",
+      "btnSaveDeviceName",
       "playerList",
       "closePlayerSheet",
       "authOverlay",
@@ -257,7 +436,7 @@
 
   function setConnStatus(status) {
     el.connDot.classList.remove("online", "offline");
-    const modeLabel = state.transportMode === "webrtc" ? "WebRTC" : "Direct";
+    const modeLabel = session.mode === "webrtc" ? "WebRTC" : "Direct";
     if (status === "online") {
       el.connDot.classList.add("online");
       el.connDot.title = "Connected (" + modeLabel + ")";
@@ -269,112 +448,70 @@
     }
   }
 
-  function storageGet(key) {
-    return new Promise(function (resolve) {
-      const sec = state.tg && state.tg.SecureStorage;
-      if (sec && typeof sec.getItem === "function") {
-        let settled = false;
-        const timer = setTimeout(function () {
-          if (!settled) {
-            settled = true;
-            resolve(window.localStorage.getItem(key) || "");
-          }
-        }, 1200);
-        try {
-          sec.getItem(key, function (err, value) {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            if (!err && typeof value === "string" && value) {
-              resolve(value);
-            } else {
-              resolve(window.localStorage.getItem(key) || "");
-            }
-          });
-          return;
-        } catch (_) {
-          clearTimeout(timer);
-        }
-      }
-      resolve(window.localStorage.getItem(key) || "");
-    });
-  }
-
-  function storageSet(key, val) {
-    try {
-      window.localStorage.setItem(key, val);
-    } catch (_) {}
-    const sec = state.tg && state.tg.SecureStorage;
-    if (sec && typeof sec.setItem === "function") {
-      try {
-        sec.setItem(key, val, function () {});
-      } catch (_) {}
-    }
-  }
-
-  function storageRemove(key) {
-    try {
-      window.localStorage.removeItem(key);
-    } catch (_) {}
-    const sec = state.tg && state.tg.SecureStorage;
-    if (sec && typeof sec.removeItem === "function") {
-      try {
-        sec.removeItem(key, function () {});
-      } catch (_) {}
-    }
-  }
-
-  function deviceGet(key) {
-    return new Promise(function (resolve) {
-      const dev = state.tg && state.tg.DeviceStorage;
-      if (dev && typeof dev.getItem === "function") {
-        let settled = false;
-        const timer = setTimeout(function () {
-          if (!settled) {
-            settled = true;
-            resolve(window.localStorage.getItem(key) || "");
-          }
-        }, 800);
-        try {
-          dev.getItem(key, function (err, value) {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            resolve(!err && typeof value === "string" && value ? value : window.localStorage.getItem(key) || "");
-          });
-          return;
-        } catch (_) {
-          clearTimeout(timer);
-        }
-      }
-      resolve(window.localStorage.getItem(key) || "");
-    });
-  }
-
-  function deviceSet(key, val) {
-    try {
-      window.localStorage.setItem(key, val);
-    } catch (_) {}
-    const dev = state.tg && state.tg.DeviceStorage;
-    if (dev && typeof dev.setItem === "function") {
-      try {
-        dev.setItem(key, val, function () {});
-      } catch (_) {}
-    }
-  }
-
   async function getOrCreateSendspinClientId() {
     if (state.sendspinClientId) return state.sendspinClientId;
-    let cid = (await deviceGet(SENDSPIN_CLIENT_KEY)).trim();
+    let cid = (await storage.getDevice(SENDSPIN_CLIENT_KEY)).trim();
     if (!cid) {
       const rand = Math.floor(Math.random() * 0xffffffff)
         .toString(16)
         .padStart(8, "0");
       cid = "ma-tg-" + rand;
-      deviceSet(SENDSPIN_CLIENT_KEY, cid);
+      storage.setDevice(SENDSPIN_CLIENT_KEY, cid);
     }
     state.sendspinClientId = cid;
     return cid;
+  }
+
+  function getEffectiveSendspinDeviceName(clientId) {
+    const user =
+      state.tg && state.tg.initDataUnsafe && state.tg.initDataUnsafe.user
+        ? state.tg.initDataUnsafe.user
+        : null;
+    const platform = state.tg && state.tg.platform ? state.tg.platform : "";
+    return resolveDeviceName({
+      customName: state.customDeviceName,
+      user: user,
+      isGuest: state.isGuest,
+      platform: platform,
+      clientId: clientId,
+    });
+  }
+
+  async function initSendspinIdentity() {
+    await getOrCreateSendspinClientId();
+    state.customDeviceName = (await storage.getDevice(SENDSPIN_NAME_KEY)).trim();
+    if (el.deviceNameInput) {
+      el.deviceNameInput.value = state.customDeviceName;
+      el.deviceNameInput.placeholder = getEffectiveSendspinDeviceName(state.sendspinClientId);
+    }
+  }
+
+  function ensureSendspinPlayer(clientId) {
+    const cid = clientId || state.sendspinClientId || "ma-tg-web";
+    const deviceName = getEffectiveSendspinDeviceName(cid);
+    if (!state.sendspinPlayer) {
+      state.sendspinPlayer = new MaSendspinPlayer({
+        clientId: cid,
+        name: deviceName,
+        onStatusChange: updateSendspinUI,
+        onResumeNeeded: function () {
+          showToast("Tap Listen Here to resume audio");
+        },
+      });
+    } else {
+      state.sendspinPlayer.setIdentity(cid, deviceName);
+    }
+    return state.sendspinPlayer;
+  }
+
+  async function startSendspinConnection(clientId) {
+    const player = ensureSendspinPlayer(clientId);
+    player.unlockAudioContext();
+    const startOpts = session.getSendspinStartOptions();
+    if (!startOpts) {
+      throw new Error("Connection is not ready");
+    }
+    await player.start(startOpts);
   }
 
   function updateSendspinUI(status) {
@@ -403,9 +540,10 @@
         state.sendspinEnabled = false;
       }
     }
-    if (state.transportMode === "webrtc" && state.transport && typeof state.transport.proxyFetch === "function") {
+    const proxyTransport = session.getProxyTransport();
+    if (session.mode === "webrtc" && proxyTransport && typeof proxyTransport.proxyFetch === "function") {
       try {
-        const resp = await state.transport.proxyFetch("GET", mountBase + "/health", {});
+        const resp = await proxyTransport.proxyFetch("GET", mountBase + "/health", {});
         if (resp && resp.ok) {
           const info = resp.json();
           if (typeof info.sendspin_enabled === "boolean") {
@@ -416,6 +554,9 @@
     }
     if (el.btnListenHere) {
       setVisible(el.btnListenHere, Boolean(state.sendspinEnabled));
+    }
+    if (el.deviceNameBar) {
+      setVisible(el.deviceNameBar, Boolean(state.sendspinEnabled));
     }
   }
 
@@ -430,38 +571,38 @@
     }
     if (state.sendspinPlayer && state.sendspinPlayer.active) {
       state.sendspinPlayer.stop();
+      if (state.partyModeActive && state.maPartyPluginActive && state.sendspinClientId) {
+        sendCommand("party/stop_listen_in", { web_player_id: state.sendspinClientId }).catch(
+          function () {}
+        );
+      }
+      const ownPlayer = state.players.find(function (p) {
+        return p && p.player_id === state.sendspinClientId;
+      });
+      if (ownPlayer) {
+        ownPlayer.available = false;
+      }
+      if (state.selectedPlayerId === state.sendspinClientId) {
+        ensureSelectedPlayer();
+        renderPlayerBar();
+        renderNowPlaying();
+      }
+      renderPlayerList();
       showToast("Stopped in-app audio");
       return;
     }
-    if (typeof window.MaSendspinPlayer !== "function") {
-      showToast("Sendspin audio module unavailable.", "error");
-      return;
-    }
+    // Unlock AudioContext synchronously in the click gesture before awaiting storage/network.
+    ensureSendspinPlayer().unlockAudioContext();
     const clientId = await getOrCreateSendspinClientId();
-    if (!state.sendspinPlayer) {
-      state.sendspinPlayer = new window.MaSendspinPlayer({
-        clientId: clientId,
-        name: "Telegram Mini App",
-        onStatusChange: updateSendspinUI,
-        onResumeNeeded: function () {
-          showToast("Tap Listen Here to resume audio");
-        },
-      });
-    }
-    state.sendspinPlayer.unlockAudioContext();
     try {
-      if (state.transportMode === "webrtc") {
-        await state.sendspinPlayer.start({ mode: "webrtc", transport: state.transport });
-      } else {
-        const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
-        await state.sendspinPlayer.start({
-          mode: "direct",
-          wsUrl: wsProto + location.host + "/sendspin",
-          token: state.token,
-        });
+      await startSendspinConnection(clientId);
+      if (state.partyModeActive && state.maPartyPluginActive) {
+        await sendCommand("party/listen_in", { web_player_id: clientId }).catch(function () {});
       }
-      state.selectedPlayerId = clientId;
-      storageSet(PLAYER_KEY, clientId);
+      if (!state.partyModeActive) {
+        state.selectedPlayerId = clientId;
+      }
+      storage.setDevice(PLAYER_KEY, clientId);
       showToast("In-app audio active (foreground only)", "success");
     } catch (err) {
       showToast((err && err.message) || "Failed to start in-app audio", "error");
@@ -517,7 +658,7 @@
       return;
     }
     imgEl.dataset.pendingUrl = url;
-    if (state.transportMode !== "webrtc" || !url.startsWith("/")) {
+    if (session.mode !== "webrtc" || !url.startsWith("/")) {
       imgEl.src = url;
       if (typeof onReady === "function") onReady();
       return;
@@ -528,11 +669,12 @@
       if (typeof onReady === "function") onReady();
       return;
     }
-    if (!state.transport || !state.authenticated || typeof state.transport.proxyFetch !== "function") {
+    const proxyTransport = session.getProxyTransport();
+    if (!proxyTransport || !session.authenticated || typeof proxyTransport.proxyFetch !== "function") {
       if (typeof onEmpty === "function") onEmpty();
       return;
     }
-    state.transport
+    proxyTransport
       .proxyFetch("GET", url, { Accept: "image/webp,image/*,*/*" })
       .then(function (resp) {
         if (!resp.ok) throw new Error("Image HTTP " + resp.status);
@@ -570,139 +712,16 @@
     return "";
   }
 
-  function isTransportOpen() {
-    if (state.transportMode === "webrtc") {
-      return Boolean(
-        state.transport &&
-        state.transport.apiChannel &&
-        state.transport.apiChannel.readyState === "open"
-      );
-    }
-    return Boolean(state.ws && state.ws.readyState === WebSocket.OPEN);
-  }
-
   function sendCommand(command, args) {
-    if (!isTransportOpen()) {
-      return Promise.reject(new Error("Connection is not ready"));
-    }
-    const messageId = String(++state.msgSeq);
-    const payload = { message_id: messageId, command: command };
-    if (args !== undefined) payload.args = args;
-    return new Promise(function (resolve, reject) {
-      const timer = setTimeout(function () {
-        state.pending.delete(messageId);
-        reject(new Error("Request timed out: " + command));
-      }, 15000);
-      state.pending.set(messageId, { resolve: resolve, reject: reject, timer: timer });
-      try {
-        const serialized = JSON.stringify(payload);
-        if (state.transportMode === "webrtc") {
-          state.transport.send(serialized);
-        } else {
-          state.ws.send(serialized);
-        }
-      } catch (err) {
-        state.pending.delete(messageId);
-        clearTimeout(timer);
-        reject(err);
-      }
-    });
-  }
-
-  async function exchangeJoinCode(code) {
-    const cleanCode = String(code || "").trim();
-    if (!cleanCode) return "";
-    let status = 0;
-    let data = {};
-    if (state.transportMode === "webrtc") {
-      if (!state.transport) throw new Error("WebRTC transport not connected");
-      const proxyResp = await state.transport.proxyFetch("POST", mountBase + "/party/join", {
-        "X-Telegram-Join-Code": cleanCode,
-      });
-      status = proxyResp.status;
-      try {
-        data = proxyResp.json();
-      } catch (_) {
-        data = {};
-      }
-    } else {
-      const resp = await fetch(mountBase + "/party/join", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Telegram-Join-Code": cleanCode,
-        },
-        body: JSON.stringify({ code: cleanCode }),
-      });
-      status = resp.status;
-      data = await resp.json().catch(function () {
-        return {};
-      });
-    }
-    if (status < 200 || status >= 300 || !data.token) {
-      throw new Error(data.error || "Party join failed (" + status + ")");
-    }
-    state.isGuest = data.role === "guest";
-    storageSet(TOKEN_KEY, data.token);
-    return data.token;
-  }
-
-  async function exchangeInitData() {
-    if (!state.tg || !state.tg.initData) return "";
-    let status = 0;
-    let data = {};
-    if (state.transportMode === "webrtc") {
-      if (!state.transport) throw new Error("WebRTC transport not connected");
-      const proxyResp = await state.transport.proxyFetch("POST", mountBase + "/auth", {
-        "X-Telegram-Init-Data": state.tg.initData,
-      });
-      status = proxyResp.status;
-      try {
-        data = proxyResp.json();
-      } catch (_) {
-        data = {};
-      }
-    } else {
-      const resp = await fetch(mountBase + "/auth", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Telegram-Init-Data": state.tg.initData,
-        },
-        body: JSON.stringify({ init_data: state.tg.initData }),
-      });
-      status = resp.status;
-      data = await resp.json().catch(function () {
-        return {};
-      });
-    }
-    if (status < 200 || status >= 300 || !data.token) {
-      throw new Error(data.error || "Telegram auth failed (" + status + ")");
-    }
-    storageSet(TOKEN_KEY, data.token);
-    return data.token;
-  }
-
-  async function ensureToken() {
-    if (state.joinCode) {
-      const code = state.joinCode;
-      state.joinCode = "";
-      return await exchangeJoinCode(code);
-    }
-    const token = await storageGet(TOKEN_KEY);
-    if (token) return token;
-    if (state.tg && state.tg.initData) {
-      return await exchangeInitData();
-    }
-    return "";
+    return session.sendCommand(command, args);
   }
 
   function showAuthOverlay(message) {
-    const isWebRtc = state.transportMode === "webrtc";
+    const isWebRtc = session.mode === "webrtc";
     if (el.directCredsSection) el.directCredsSection.hidden = isWebRtc;
     if (el.remoteAuthSection) el.remoteAuthSection.hidden = !isWebRtc;
-    if (isWebRtc && el.remoteIdInput && state.remoteId && !el.remoteIdInput.value) {
-      el.remoteIdInput.value = state.remoteId;
+    if (isWebRtc && el.remoteIdInput && session.remoteId && !el.remoteIdInput.value) {
+      el.remoteIdInput.value = session.remoteId;
     }
     el.authMessage.textContent =
       message ||
@@ -716,189 +735,26 @@
     el.authOverlay.hidden = true;
   }
 
-  function handleIncomingRawMessage(rawData) {
-    let msg;
-    try {
-      msg = JSON.parse(rawData);
-    } catch (_) {
-      return;
-    }
-    if (msg.message_id && state.pending.has(msg.message_id)) {
-      const entry = state.pending.get(msg.message_id);
-      state.pending.delete(msg.message_id);
-      clearTimeout(entry.timer);
-      if (msg.error_code !== undefined) {
-        entry.reject(new Error(msg.details || "Command error " + msg.error_code));
-      } else {
-        entry.resolve(msg.result);
-      }
-      return;
-    }
-    if (msg.event) {
-      handleServerEvent(msg.event, msg.object_id, msg.data);
-    }
-  }
-
-  function handleTransportClosed() {
-    state.connected = false;
-    state.authenticated = false;
-    for (const entry of state.pending.values()) {
-      clearTimeout(entry.timer);
-      entry.reject(new Error("Connection closed"));
-    }
-    state.pending.clear();
-    setConnStatus("offline");
-    const canReconnect =
-      state.transportMode === "webrtc" ? Boolean(state.remoteId) : Boolean(state.token);
-    if (canReconnect) {
-      clearTimeout(state.reconnectTimer);
-      state.reconnectTimer = setTimeout(function () {
-        state.reconnectDelay = Math.min(state.reconnectDelay * 2, 8000);
-        connectWebSocket();
-      }, state.reconnectDelay);
-    }
-  }
-
-  async function authenticateConnectedTransport(closeFn) {
-    if (!state.token) {
-      try {
-        state.token = await ensureToken();
-      } catch (err) {
-        setConnStatus("offline");
-        showAuthOverlay(err.message);
-        return;
-      }
-    }
-    if (!state.token) {
-      setConnStatus("offline");
-      showAuthOverlay();
-      return;
-    }
-    try {
-      const authResult = await sendCommand("auth", { token: state.token });
-      state.authenticated = true;
-      state.authRetried = false;
-      state.reconnectDelay = 1000;
-      const role = authResult && authResult.user && authResult.user.role;
-      state.isGuest = state.isGuest || role === "guest";
-      if (el.guestBadge) setVisible(el.guestBadge, state.isGuest);
-      setConnStatus("online");
-      hideAuthOverlay();
-      detectSendspinAvailability();
-      await refreshAllState();
-    } catch (err) {
-      state.authenticated = false;
-      setConnStatus("offline");
-      storageRemove(TOKEN_KEY);
-      state.token = "";
-      if (!state.authRetried && state.tg && state.tg.initData) {
-        state.authRetried = true;
-        if (state.transportMode === "webrtc") {
-          await authenticateConnectedTransport(closeFn);
-        } else {
-          closeFn();
-          await connectWebSocket();
-        }
-        return;
-      }
-      showAuthOverlay(err.message || "Authentication failed.");
-    }
-  }
-
-  async function connectWebRTC() {
-    if (!state.remoteId) {
-      state.remoteId = (await storageGet(REMOTE_ID_KEY)).trim();
-    } else {
-      storageSet(REMOTE_ID_KEY, state.remoteId);
-    }
-    if (!state.remoteId) {
-      setConnStatus("offline");
-      showAuthOverlay("Enter your Music Assistant Remote ID (Settings -> System -> Remote Access).");
-      return;
-    }
-    if (typeof window.MaWebRtcTransport !== "function") {
-      setConnStatus("offline");
-      showAuthOverlay("WebRTC transport module failed to load.");
-      return;
-    }
-    if (state.transport) {
-      try {
-        state.transport.close();
-      } catch (_) {}
-      state.transport = null;
-    }
-    setConnStatus("connecting");
-    const transport = new window.MaWebRtcTransport({
-      remoteId: state.remoteId,
-      onMessage: handleIncomingRawMessage,
-      onClose: handleTransportClosed,
-    });
-    state.transport = transport;
-    try {
-      await transport.connect();
-      state.connected = true;
-      await authenticateConnectedTransport(function () {
-        transport.close();
-      });
-    } catch (err) {
-      state.connected = false;
-      setConnStatus("offline");
-      showToast((err && err.message) || "WebRTC connection failed", "error");
-      handleTransportClosed();
-    }
-  }
-
-  async function connectWebSocket() {
-    if (state.transportMode === "webrtc") {
-      await connectWebRTC();
-      return;
-    }
-    if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
-      return;
-    }
-    setConnStatus("connecting");
-    if (!state.token) {
-      try {
-        state.token = await ensureToken();
-      } catch (err) {
-        setConnStatus("offline");
-        showAuthOverlay(err.message);
-        return;
-      }
-    }
-    if (!state.token) {
-      setConnStatus("offline");
-      showAuthOverlay("Enter your Music Assistant credentials.");
-      return;
-    }
-
-    const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
-    const ws = new WebSocket(wsProto + location.host + "/ws");
-    state.ws = ws;
-
-    ws.onopen = async function () {
-      state.connected = true;
-      await authenticateConnectedTransport(function () {
-        ws.close();
-      });
-    };
-
-    ws.onmessage = function (event) {
-      handleIncomingRawMessage(event.data);
-    };
-
-    ws.onclose = function () {
-      handleTransportClosed();
-    };
-  }
-
   function handleServerEvent(eventName, objectId, data) {
     if (eventName === "player_updated" || eventName === "player_added") {
       if (data && data.player_id) {
+        const prevPlayerId = state.selectedPlayerId;
         upsertPlayer(data);
+        if (!prevPlayerId || (data.player_id === prevPlayerId && !isPlayerAvailable(data))) {
+          ensureSelectedPlayer();
+        }
         renderPlayerBar();
         renderNowPlaying();
         renderPlayerList();
+        if (state.selectedPlayerId && state.selectedPlayerId !== prevPlayerId) {
+          const activeQ = getActiveQueue();
+          if (activeQ) {
+            fetchQueueItems(activeQ.queue_id);
+          } else {
+            state.queueItems = [];
+            renderQueue();
+          }
+        }
       }
     } else if (eventName === "player_removed" && objectId) {
       state.players = state.players.filter(function (p) {
@@ -945,9 +801,7 @@
   }
 
   function ensureSelectedPlayer() {
-    const available = state.players.filter(function (p) {
-      return p.available !== false && p.enabled !== false;
-    });
+    const available = state.players.filter(isPlayerAvailable);
     const pool = available.length > 0 ? available : state.players;
     if (
       state.selectedPlayerId &&
@@ -988,7 +842,7 @@
   }
 
   async function refreshAllState() {
-    const savedPlayer = await storageGet(PLAYER_KEY);
+    const savedPlayer = await storage.getDevice(PLAYER_KEY);
     if (savedPlayer && !state.selectedPlayerId) {
       state.selectedPlayerId = savedPlayer;
     }
@@ -1077,13 +931,18 @@
 
   function renderPlayerBar() {
     const player = getActivePlayer();
-    el.activePlayerState.classList.remove("is-playing", "is-loading");
+    el.activePlayerState.classList.remove("is-playing", "is-loading", "is-offline");
     if (!player) {
       el.activePlayerName.textContent = "No players found";
       el.activePlayerState.textContent = state.authenticated ? "Ready" : "Connecting";
       return;
     }
     el.activePlayerName.textContent = player.display_name || player.name || player.player_id;
+    if (!isPlayerAvailable(player)) {
+      el.activePlayerState.textContent = "offline";
+      el.activePlayerState.classList.add("is-offline");
+      return;
+    }
     if (state.playbackBusy) {
       el.activePlayerState.textContent = "Starting...";
       el.activePlayerState.classList.add("is-loading");
@@ -1235,7 +1094,7 @@
     if (duration > 0) {
       el.seekSlider.max = String(Math.floor(duration));
       el.seekSlider.value = String(Math.min(Math.floor(elapsed), Math.floor(duration)));
-      el.seekSlider.disabled = false;
+      el.seekSlider.disabled = Boolean(state.partyModeActive);
     } else {
       el.seekSlider.max = "100";
       el.seekSlider.value = "0";
@@ -1261,7 +1120,7 @@
   function renderQueue() {
     const queue = getActiveQueue();
     const items = state.queueItems || [];
-    el.queueHeader.textContent = "Queue (" + items.length + ")";
+    el.queueHeader.textContent = (state.partyModeActive ? "Party Queue (" : "Queue (") + items.length + ")";
     el.queueList.textContent = "";
 
     if (!items.length) {
@@ -1273,6 +1132,8 @@
     }
 
     const currentIndex = queue ? queue.current_index : -1;
+    const reqColor = (state.partyConfig && state.partyConfig.request_badge_color) || "";
+    const boostColor = (state.partyConfig && state.partyConfig.boost_badge_color) || "";
     items.forEach(function (qItem, idx) {
       const media = qItem.media_item || qItem;
       const row = document.createElement("div");
@@ -1285,6 +1146,20 @@
       const title = document.createElement("div");
       title.className = "row-title";
       title.textContent = media.name || qItem.name || "Unknown track";
+      const attrs = qItem.extra_attributes || {};
+      if (attrs.party_boosted) {
+        const badge = document.createElement("span");
+        badge.className = "queue-badge boosted";
+        badge.textContent = "⚡ Boosted";
+        if (boostColor) badge.style.background = boostColor;
+        title.appendChild(badge);
+      } else if (attrs.party_requested || attrs.party_guest) {
+        const badge = document.createElement("span");
+        badge.className = "queue-badge";
+        badge.textContent = "🎉 Guest";
+        if (reqColor) badge.style.background = reqColor;
+        title.appendChild(badge);
+      }
       const sub = document.createElement("div");
       sub.className = "row-sub";
       const artistStr = formatArtists(media);
@@ -1294,7 +1169,26 @@
       meta.appendChild(sub);
       row.appendChild(meta);
 
+      const canBoost =
+        state.partyModeActive &&
+        (!state.partyConfig || state.partyConfig.enable_boost !== false) &&
+        idx > currentIndex &&
+        Boolean(qItem.queue_item_id);
+      if (canBoost) {
+        const boostBtn = document.createElement("button");
+        boostBtn.type = "button";
+        boostBtn.className = "row-action";
+        boostBtn.textContent = "⬆";
+        boostBtn.title = "Boost track";
+        boostBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          partyBoostQueueItem(qItem, boostBtn);
+        });
+        row.appendChild(boostBtn);
+      }
+
       row.addEventListener("click", function () {
+        if (state.partyModeActive) return;
         if (!queue || row.classList.contains("is-busy")) return;
         const itemTitle = media.name || qItem.name || "track";
         haptic("light");
@@ -1353,22 +1247,339 @@
       meta.appendChild(sub);
       row.appendChild(meta);
 
-      const addBtn = document.createElement("button");
-      addBtn.type = "button";
-      addBtn.className = "row-action";
-      addBtn.textContent = "+";
-      addBtn.title = "Add to queue";
-      addBtn.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        playOrEnqueue(item, "add", row, addBtn);
-      });
-      row.appendChild(addBtn);
+      const actionsWrap = document.createElement("div");
+      actionsWrap.className = "row-actions";
 
-      row.addEventListener("click", function () {
-        playOrEnqueue(item, "play", row, null);
-      });
+      if (state.partyModeActive) {
+        if (!state.partyConfig || state.partyConfig.enable_add_queue !== false) {
+          const addBtn = document.createElement("button");
+          addBtn.type = "button";
+          addBtn.className = "row-action";
+          addBtn.textContent = "+";
+          addBtn.title = "Request track";
+          addBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            partyAddToQueue(item, false, row, addBtn);
+          });
+          actionsWrap.appendChild(addBtn);
+        }
+        if (!state.partyConfig || state.partyConfig.enable_boost !== false) {
+          const boostAddBtn = document.createElement("button");
+          boostAddBtn.type = "button";
+          boostAddBtn.className = "row-action";
+          boostAddBtn.textContent = "⚡";
+          boostAddBtn.title = "Boost track";
+          boostAddBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            partyAddToQueue(item, true, row, boostAddBtn);
+          });
+          actionsWrap.appendChild(boostAddBtn);
+        }
+        if (actionsWrap.childNodes.length) {
+          row.appendChild(actionsWrap);
+        }
+        row.addEventListener("click", function () {
+          if (!state.partyConfig || state.partyConfig.enable_add_queue !== false) {
+            partyAddToQueue(item, false, row, null);
+          }
+        });
+      } else {
+        const addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "row-action";
+        addBtn.textContent = "+";
+        addBtn.title = "Add to queue";
+        addBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          playOrEnqueue(item, "add", row, addBtn);
+        });
+        row.appendChild(addBtn);
+
+        row.addEventListener("click", function () {
+          playOrEnqueue(item, "play", row, null);
+        });
+      }
 
       container.appendChild(row);
+    });
+  }
+
+  function initPartyBuckets(config) {
+    if (!config || config.enable_rate_limiting === false) {
+      state.partyBuckets = { add: null, boost: null, skip: null };
+      return;
+    }
+    const now = Date.now();
+    state.partyBuckets = {
+      add:
+        config.enable_add_queue !== false
+          ? createPartyTokenBucket(config.add_queue_limit || 0, config.add_queue_refill_minutes || 0, now)
+          : createPartyTokenBucket(0, 0, now),
+      boost:
+        config.enable_boost !== false
+          ? createPartyTokenBucket(config.boost_limit || 0, config.boost_refill_minutes || 0, now)
+          : createPartyTokenBucket(0, 0, now),
+      skip:
+        config.enable_skip_song !== false
+          ? createPartyTokenBucket(config.skip_song_limit || 0, config.skip_song_refill_minutes || 0, now)
+          : createPartyTokenBucket(0, 0, now),
+    };
+  }
+
+  function renderPartyBanner() {
+    if (!el.partyBanner) return;
+    if (!state.partyModeActive) {
+      setVisible(el.partyBanner, false);
+      return;
+    }
+    const cfg = state.partyConfig || {};
+    if (!state.maPartyPluginActive) {
+      if (el.partyTitleText) el.partyTitleText.textContent = "🎉 Party Mode";
+      if (el.partyTokensText) el.partyTokensText.textContent = "Guest DJ · Request & boost songs";
+      if (el.btnPartySkip) setVisible(el.btnPartySkip, false);
+      setVisible(el.partyBanner, true);
+      return;
+    }
+    if (el.partyTitleText) {
+      el.partyTitleText.textContent = "🎉 " + (cfg.party_name || "Party Mode");
+    }
+    if (el.partyTokensText) {
+      if (cfg.enable_rate_limiting === false) {
+        el.partyTokensText.textContent = "Unlimited guest requests";
+      } else {
+        const now = Date.now();
+        const parts = [];
+        if (cfg.enable_add_queue !== false && state.partyBuckets.add) {
+          const b = refreshPartyTokenBucket(state.partyBuckets.add, now);
+          parts.push("Add: " + b.remaining + "/" + b.limit);
+        }
+        if (cfg.enable_boost !== false && state.partyBuckets.boost) {
+          const b = refreshPartyTokenBucket(state.partyBuckets.boost, now);
+          parts.push("Boost: " + b.remaining + "/" + b.limit);
+        }
+        if (cfg.enable_skip_song && state.partyBuckets.skip) {
+          const b = refreshPartyTokenBucket(state.partyBuckets.skip, now);
+          parts.push("Skip: " + b.remaining + "/" + b.limit);
+        }
+        el.partyTokensText.textContent = parts.join(" · ") || "Guest Mode";
+      }
+    }
+    if (el.btnPartySkip) {
+      setVisible(el.btnPartySkip, Boolean(cfg.enable_skip_song));
+    }
+    setVisible(el.partyBanner, true);
+  }
+
+  function applyPartyModeUI() {
+    const active = Boolean(state.partyModeActive);
+    if (typeof document !== "undefined" && document.body && document.body.classList) {
+      document.body.classList.toggle("party-mode", active);
+    }
+    if (el.seekSlider) {
+      el.seekSlider.disabled = active;
+    }
+    if (el.partyGuestActions) setVisible(el.partyGuestActions, active);
+    if (el.btnClearQueue) setVisible(el.btnClearQueue, !active);
+    if (el.btnTransferQueue) setVisible(el.btnTransferQueue, !active);
+    if (el.deviceNameBar) setVisible(el.deviceNameBar, !active && Boolean(state.sendspinEnabled));
+    if (el.tabLabelPlayer) el.tabLabelPlayer.textContent = active ? "Party" : "Player";
+    if (el.tabLabelQueue) el.tabLabelQueue.textContent = active ? "Party Queue" : "Queue";
+    if (el.tabLabelSearch) el.tabLabelSearch.textContent = active ? "Request" : "Search";
+    if (el.searchInput) {
+      el.searchInput.placeholder = active
+        ? "Search a song to request..."
+        : "Search tracks, albums, artists...";
+    }
+  }
+
+  async function loadPartyModeConfig() {
+    const results = await Promise.allSettled([
+      sendCommand("party/config", {}),
+      sendCommand("party/player", {}),
+    ]);
+    const cfgRes = results[0];
+    const playerRes = results[1];
+    if (cfgRes.status === "fulfilled" && cfgRes.value && typeof cfgRes.value === "object") {
+      state.maPartyPluginActive = true;
+      state.partyConfig = cfgRes.value;
+      if (playerRes.status === "fulfilled" && playerRes.value) {
+        const resolvedPlayerId =
+          typeof playerRes.value === "string" ? playerRes.value : playerRes.value.player_id || "";
+        if (resolvedPlayerId) {
+          state.partyPlayerId = resolvedPlayerId;
+          state.selectedPlayerId = resolvedPlayerId;
+        }
+      }
+      initPartyBuckets(state.partyConfig);
+    } else {
+      state.maPartyPluginActive = false;
+      state.partyConfig = null;
+      state.partyBuckets = { add: null, boost: null, skip: null };
+    }
+  }
+
+  function partyAddToQueue(item, boost, rowEl, actionBtn) {
+    if ((rowEl && rowEl.classList.contains("is-busy")) || (actionBtn && actionBtn.classList.contains("is-busy"))) {
+      return;
+    }
+    const mediaRef = item.uri || item;
+    if (!state.maPartyPluginActive) {
+      const queue = getActiveQueue();
+      const player = getActivePlayer();
+      const targetId = (queue && queue.queue_id) || (player && player.player_id);
+      if (!targetId) {
+        showToast("Select a player first.", "error");
+        return;
+      }
+      haptic("medium");
+      if (rowEl) rowEl.classList.add("is-busy");
+      if (actionBtn) actionBtn.classList.add("is-busy");
+      sendCommand("telegram/party/add_to_queue", {
+        queue_id: targetId,
+        uri: mediaRef,
+        boost: Boolean(boost),
+      })
+        .then(function () {
+          hapticNotification("success");
+          showToast(boost ? "Boosted (playing next)" : "Requested for party queue", "success");
+        })
+        .catch(function (err) {
+          hapticNotification("error");
+          showToast((err && err.message) || "Party request failed", "error");
+        })
+        .finally(function () {
+          if (rowEl) rowEl.classList.remove("is-busy");
+          if (actionBtn) actionBtn.classList.remove("is-busy");
+        });
+      return;
+    }
+    const bucketKey = boost ? "boost" : "add";
+    const prevBucket = state.partyBuckets[bucketKey];
+    if (prevBucket) {
+      const check = consumePartyToken(prevBucket, Date.now());
+      if (!check.allowed) {
+        hapticNotification("error");
+        showToast(boost ? "No boost tokens remaining yet" : "No request tokens remaining yet", "error");
+        renderPartyBanner();
+        return;
+      }
+      state.partyBuckets[bucketKey] = check.bucket;
+      renderPartyBanner();
+    }
+    haptic("medium");
+    if (rowEl) rowEl.classList.add("is-busy");
+    if (actionBtn) actionBtn.classList.add("is-busy");
+    sendCommand("party/add_to_queue", {
+      uri: mediaRef,
+      boost: Boolean(boost),
+    })
+      .then(function () {
+        hapticNotification("success");
+        showToast(boost ? "Boosted in party queue" : "Requested for party queue", "success");
+      })
+      .catch(function (err) {
+        if (prevBucket) {
+          state.partyBuckets[bucketKey] = prevBucket;
+          renderPartyBanner();
+        }
+        hapticNotification("error");
+        showToast((err && err.message) || "Party request failed", "error");
+      })
+      .finally(function () {
+        if (rowEl) rowEl.classList.remove("is-busy");
+        if (actionBtn) actionBtn.classList.remove("is-busy");
+      });
+  }
+
+  function partyBoostQueueItem(qItem, actionBtn) {
+    if (!qItem || !qItem.queue_item_id || (actionBtn && actionBtn.classList.contains("is-busy"))) return;
+    if (!state.maPartyPluginActive) {
+      const queue = getActiveQueue();
+      const player = getActivePlayer();
+      const targetId = (queue && queue.queue_id) || (player && player.player_id);
+      if (!targetId) return;
+      haptic("medium");
+      if (actionBtn) actionBtn.classList.add("is-busy");
+      sendCommand("telegram/party/boost_queue_item", {
+        queue_id: targetId,
+        queue_item_id: qItem.queue_item_id,
+      })
+        .then(function () {
+          hapticNotification("success");
+          showToast("Track boosted!", "success");
+        })
+        .catch(function (err) {
+          hapticNotification("error");
+          showToast((err && err.message) || "Boost failed", "error");
+        })
+        .finally(function () {
+          if (actionBtn) actionBtn.classList.remove("is-busy");
+        });
+      return;
+    }
+    const prevBucket = state.partyBuckets.boost;
+    if (prevBucket) {
+      const check = consumePartyToken(prevBucket, Date.now());
+      if (!check.allowed) {
+        hapticNotification("error");
+        showToast("No boost tokens remaining yet", "error");
+        renderPartyBanner();
+        return;
+      }
+      state.partyBuckets.boost = check.bucket;
+      renderPartyBanner();
+    }
+    haptic("medium");
+    if (actionBtn) actionBtn.classList.add("is-busy");
+    sendCommand("party/boost_queue_item", {
+      queue_item_id: qItem.queue_item_id,
+    })
+      .then(function () {
+        hapticNotification("success");
+        showToast("Track boosted!", "success");
+      })
+      .catch(function (err) {
+        if (prevBucket) {
+          state.partyBuckets.boost = prevBucket;
+          renderPartyBanner();
+        }
+        hapticNotification("error");
+        showToast((err && err.message) || "Boost failed", "error");
+      })
+      .finally(function () {
+        if (actionBtn) actionBtn.classList.remove("is-busy");
+      });
+  }
+
+  function partySkipTrack() {
+    if (!state.partyModeActive || !el.btnPartySkip) return;
+    const prevBucket = state.partyBuckets.skip;
+    if (prevBucket) {
+      const check = consumePartyToken(prevBucket, Date.now());
+      if (!check.allowed) {
+        hapticNotification("error");
+        showToast("No skip tokens remaining yet", "error");
+        renderPartyBanner();
+        return;
+      }
+      state.partyBuckets.skip = check.bucket;
+      renderPartyBanner();
+    }
+    haptic("medium");
+    runBusyControl(el.btnPartySkip, function () {
+      return sendCommand("party/skip", {})
+        .then(function () {
+          hapticNotification("success");
+          showToast("Skipped track", "success");
+        })
+        .catch(function (err) {
+          if (prevBucket) {
+            state.partyBuckets.skip = prevBucket;
+            renderPartyBanner();
+          }
+          hapticNotification("error");
+          showToast((err && err.message) || "Skip failed", "error");
+        });
     });
   }
 
@@ -1378,11 +1589,15 @@
     }
     const queue = getActiveQueue();
     const player = getActivePlayer();
-    const targetId = (queue && queue.queue_id) || (player && player.player_id);
-    if (!targetId) {
+    if (!player) {
       showToast("Select a player first.", "error");
       return;
     }
+    if (!isPlayerAvailable(player)) {
+      showToast("Selected player is offline. Choose an online player.", "error");
+      return;
+    }
+    const targetId = (queue && queue.queue_id) || player.player_id;
     const mediaRef = item.uri || item;
     const itemTitle = item.name || "track";
     haptic("medium");
@@ -1433,25 +1648,74 @@
       });
   }
 
+  function getTransferablePlayers(players, sourcePlayerId) {
+    if (!Array.isArray(players)) return [];
+    return players.filter(function (p) {
+      return p.player_id !== sourcePlayerId && isPlayerAvailable(p);
+    });
+  }
+
+  function transferQueueTo(targetPlayer) {
+    const queue = getActiveQueue();
+    const activePlayer = getActivePlayer();
+    const sourceId = (queue && queue.queue_id) || (activePlayer && activePlayer.player_id);
+    if (!sourceId || !targetPlayer || sourceId === targetPlayer.player_id) return;
+    if (!isPlayerAvailable(targetPlayer)) {
+      hapticNotification("warning");
+      showToast("Target player is offline.", "error");
+      return;
+    }
+    const targetName = targetPlayer.display_name || targetPlayer.name || targetPlayer.player_id;
+    haptic("medium");
+    showToast("Transferring to " + targetName + "...");
+    sendCommand("player_queues/transfer", {
+      source_queue_id: sourceId,
+      target_queue_id: targetPlayer.player_id,
+    })
+      .then(function () {
+        hapticNotification("success");
+        state.selectedPlayerId = targetPlayer.player_id;
+        storage.setDevice(PLAYER_KEY, targetPlayer.player_id);
+        el.playerSheet.hidden = true;
+        renderPlayerBar();
+        renderNowPlaying();
+        renderPlayerList();
+        fetchQueueItems(targetPlayer.player_id);
+        showToast("Transferred to " + targetName, "success");
+      })
+      .catch(function (err) {
+        hapticNotification("error");
+        showToast((err && err.message) || "Queue transfer failed", "error");
+      });
+  }
+
   function renderPlayerList() {
     el.playerList.textContent = "";
-    const sorted = state.players.slice().sort(function (a, b) {
-      const an = (a.display_name || a.name || "").toLowerCase();
-      const bn = (b.display_name || b.name || "").toLowerCase();
-      return an.localeCompare(bn);
-    });
+    const isTransferMode = state.playerSheetMode === "transfer";
+    const pool = isTransferMode
+      ? getTransferablePlayers(state.players, state.selectedPlayerId)
+      : state.players;
+    const sorted = sortPlayersForPicker(pool, state.sendspinClientId);
 
     if (!sorted.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
-      empty.textContent = "No players registered.";
+      empty.textContent = isTransferMode ? "No other players available." : "No players registered.";
       el.playerList.appendChild(empty);
       return;
     }
 
     sorted.forEach(function (p) {
+      const offline = !isPlayerAvailable(p);
+      const isOwnDevice = Boolean(state.sendspinClientId && p.player_id === state.sendspinClientId);
       const row = document.createElement("div");
-      row.className = "list-row" + (p.player_id === state.selectedPlayerId ? " active" : "");
+      row.className =
+        "list-row" +
+        (p.player_id === state.selectedPlayerId ? " active" : "") +
+        (offline ? " is-offline" : "");
+      if (offline) {
+        row.setAttribute("aria-disabled", "true");
+      }
       row.appendChild(buildThumb("", "🔊"));
 
       const meta = document.createElement("div");
@@ -1459,19 +1723,62 @@
       const title = document.createElement("div");
       title.className = "row-title";
       title.textContent = p.display_name || p.name || p.player_id;
+      if (isOwnDevice) {
+        const selfBadge = document.createElement("span");
+        selfBadge.className = "this-device-badge";
+        selfBadge.textContent = "This device";
+        title.appendChild(selfBadge);
+      }
+      if (offline) {
+        const offlineBadge = document.createElement("span");
+        offlineBadge.className = "offline-badge";
+        offlineBadge.textContent = "Offline";
+        title.appendChild(offlineBadge);
+      }
       const sub = document.createElement("div");
       sub.className = "row-sub";
       const vol = typeof p.volume_level === "number" ? Math.round(p.volume_level) + "%" : "";
-      const avail = p.available === false ? "offline" : p.playback_state || "idle";
-      sub.textContent = [avail, vol].filter(Boolean).join(" · ");
+      if (offline) {
+        sub.textContent = isOwnDevice ? "Offline · Tap Listen Here to connect" : "Offline";
+      } else {
+        const avail = p.playback_state || "idle";
+        sub.textContent = [avail, vol].filter(Boolean).join(" · ");
+      }
       meta.appendChild(title);
       meta.appendChild(sub);
       row.appendChild(meta);
 
+      if (!isTransferMode && !state.partyModeActive && !offline && p.player_id !== state.selectedPlayerId) {
+        const xferBtn = document.createElement("button");
+        xferBtn.type = "button";
+        xferBtn.className = "row-action xfer-btn";
+        xferBtn.textContent = "⇄";
+        xferBtn.title = "Transfer queue here";
+        xferBtn.setAttribute("aria-label", "Transfer queue to " + (p.display_name || p.name || p.player_id));
+        xferBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          transferQueueTo(p);
+        });
+        row.appendChild(xferBtn);
+      }
+
       row.addEventListener("click", function () {
+        if (offline) {
+          hapticNotification("warning");
+          showToast(
+            isOwnDevice
+              ? "Tap Listen Here to activate this device."
+              : "Player is offline and cannot be selected."
+          );
+          return;
+        }
+        if (isTransferMode) {
+          transferQueueTo(p);
+          return;
+        }
         haptic("light");
         state.selectedPlayerId = p.player_id;
-        storageSet(PLAYER_KEY, p.player_id);
+        storage.setDevice(PLAYER_KEY, p.player_id);
         el.playerSheet.hidden = true;
         renderPlayerBar();
         renderNowPlaying();
@@ -1534,10 +1841,41 @@
     }
 
     el.playerPickerBtn.addEventListener("click", function () {
+      if (state.partyModeActive) return;
       haptic("light");
+      state.playerSheetMode = "select";
+      if (el.playerSheetTitle) el.playerSheetTitle.textContent = "Select Player";
+      if (el.deviceNameBar) setVisible(el.deviceNameBar, Boolean(state.sendspinEnabled));
+      if (el.deviceNameInput) {
+        el.deviceNameInput.value = state.customDeviceName;
+        if (state.sendspinClientId) {
+          el.deviceNameInput.placeholder = getEffectiveSendspinDeviceName(state.sendspinClientId);
+        }
+      }
       renderPlayerList();
       el.playerSheet.hidden = false;
     });
+
+    if (el.btnSaveDeviceName) {
+      el.btnSaveDeviceName.addEventListener("click", async function () {
+        const nextName = el.deviceNameInput ? el.deviceNameInput.value.trim().slice(0, 48) : "";
+        state.customDeviceName = nextName;
+        storage.setDevice(SENDSPIN_NAME_KEY, nextName);
+        if (el.deviceNameInput && state.sendspinClientId) {
+          el.deviceNameInput.placeholder = getEffectiveSendspinDeviceName(state.sendspinClientId);
+        }
+        if (state.sendspinPlayer && state.sendspinPlayer.active && state.sendspinClientId) {
+          try {
+            await startSendspinConnection(state.sendspinClientId);
+            showToast("Device renamed & reconnected", "success");
+          } catch (err) {
+            showToast((err && err.message) || "Failed to reconnect Sendspin", "error");
+          }
+        } else {
+          showToast(nextName ? "Device name saved" : "Using auto device name", "success");
+        }
+      });
+    }
 
     if (el.btnListenHere) {
       el.btnListenHere.addEventListener("click", function () {
@@ -1684,6 +2022,37 @@
       });
     });
 
+    if (el.btnTransferQueue) {
+      el.btnTransferQueue.addEventListener("click", function () {
+        if (state.partyModeActive) return;
+        haptic("light");
+        state.playerSheetMode = "transfer";
+        if (el.playerSheetTitle) el.playerSheetTitle.textContent = "Transfer Queue";
+        if (el.deviceNameBar) setVisible(el.deviceNameBar, false);
+        renderPlayerList();
+        el.playerSheet.hidden = false;
+      });
+    }
+
+    if (el.btnPartySkip) {
+      el.btnPartySkip.addEventListener("click", partySkipTrack);
+    }
+
+    if (el.btnPartyRequestSong) {
+      el.btnPartyRequestSong.addEventListener("click", function () {
+        haptic("light");
+        switchTab("viewSearch");
+        if (el.searchInput) el.searchInput.focus();
+      });
+    }
+
+    if (el.btnPartyViewQueue) {
+      el.btnPartyViewQueue.addEventListener("click", function () {
+        haptic("light");
+        switchTab("viewQueue");
+      });
+    }
+
     el.btnClearQueue.addEventListener("click", function () {
       const queue = getActiveQueue();
       if (!queue) return;
@@ -1724,38 +2093,24 @@
       ev.preventDefault();
       const enteredJoinCode = el.joinCodeInput ? el.joinCodeInput.value.trim() : "";
       if (enteredJoinCode) {
-        state.joinCode = enteredJoinCode;
-        state.token = "";
-        if (state.transportMode === "webrtc") {
-          const rid = el.remoteIdInput ? el.remoteIdInput.value.trim() : "";
-          if (!rid && !state.remoteId) {
-            el.authMessage.textContent = "Remote ID is required (e.g. MA-XXXX-XXXX).";
-            return;
-          }
-          if (rid) {
-            state.remoteId = rid;
-            storageSet(REMOTE_ID_KEY, rid);
-          }
+        const rid = el.remoteIdInput ? el.remoteIdInput.value.trim() : "";
+        if (session.mode === "webrtc" && !rid && !session.remoteId) {
+          el.authMessage.textContent = "Remote ID is required (e.g. MA-XXXX-XXXX).";
+          return;
         }
         hideAuthOverlay();
-        await connectWebSocket();
+        await session.applyJoinCode(enteredJoinCode, { remoteId: rid });
         return;
       }
-      if (state.transportMode === "webrtc") {
+      if (session.mode === "webrtc") {
         const rid = el.remoteIdInput ? el.remoteIdInput.value.trim() : "";
         const manualToken = el.remoteTokenInput ? el.remoteTokenInput.value.trim() : "";
         if (!rid) {
           el.authMessage.textContent = "Remote ID is required (e.g. MA-XXXX-XXXX).";
           return;
         }
-        state.remoteId = rid;
-        storageSet(REMOTE_ID_KEY, rid);
-        if (manualToken) {
-          state.token = manualToken;
-          storageSet(TOKEN_KEY, manualToken);
-        }
         hideAuthOverlay();
-        await connectWebSocket();
+        await session.applyRemoteCredentials({ remoteId: rid, token: manualToken });
         return;
       }
       const username = el.loginUser.value.trim();
@@ -1784,10 +2139,8 @@
         if (!resp.ok || !data.token) {
           throw new Error(data.error || "Invalid credentials");
         }
-        state.token = data.token;
-        storageSet(TOKEN_KEY, data.token);
         hideAuthOverlay();
-        await connectWebSocket();
+        await session.applyDirectToken(data.token);
       } catch (err) {
         el.authMessage.textContent = err.message || "Sign-in failed.";
       }
@@ -1815,13 +2168,7 @@
     if (state.sendspinPlayer) {
       state.sendspinPlayer.handleVisibilityChange(state.inForeground);
     }
-    if (state.inForeground) {
-      if (!state.connected) {
-        connectWebSocket();
-      } else if (state.authenticated) {
-        refreshAllState().catch(function () {});
-      }
-    }
+    session.handleForegroundChange(state.inForeground);
   }
 
   function initTelegramSDK() {
@@ -1852,19 +2199,26 @@
     }
   }
 
-  const globalTarget = typeof window !== "undefined" ? window : globalThis;
-  globalTarget.MaMiniAppHelpers = {
-    parseHashConfig: parseHashConfig,
-  };
-
   if (typeof document !== "undefined") {
     document.addEventListener("DOMContentLoaded", function () {
       cacheElements();
       detectSendspinAvailability();
       initTelegramSDK();
+      initSendspinIdentity();
       bindUIEvents();
       startElapsedTicker();
-      connectWebSocket();
+      session.connect();
     });
   }
-})();
+
+export {
+  parseHashConfig,
+  createPartyTokenBucket,
+  consumePartyToken,
+  isPlayerAvailable,
+  sortPlayersForPicker,
+  getTransferablePlayers,
+  resolvePartyUiMode,
+  shouldActivateMaPartyUi,
+  shouldUpgradeGuestSessionToTelegramUser,
+};

@@ -1,0 +1,9 @@
+{
+  "assets": [
+    { "file": "app.css", "content_type": "text/css" },
+    { "file": "transport.js", "content_type": "application/javascript" },
+    { "file": "webrtc.js", "content_type": "application/javascript" },
+    { "file": "sendspin.js", "content_type": "application/javascript" },
+    { "file": "app.js", "content_type": "application/javascript" }
+  ]
+}

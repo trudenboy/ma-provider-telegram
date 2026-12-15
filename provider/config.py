@@ -69,9 +69,10 @@ def build_config_entries() -> tuple[ConfigEntry, ...]:
             type=ConfigEntryType.BOOLEAN,
             label=None,
             description=None,
-            default_value=True,
+            default_value=False,
             required=False,
-            category="features",
+            advanced=True,
+            category="advanced",
         ),
         ConfigEntry(
             key=CONF_ENABLE_PARTY_MODE,

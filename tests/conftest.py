@@ -108,5 +108,12 @@ def mock_mass(fake_webserver: FakeWebserver) -> MagicMock:
     mass.http_session = MagicMock()
     mass.players = MagicMock()
     mass.players.all_players.return_value = []
+    mass.players.get_player = lambda pid, _raise_unavailable=False: next(
+        (p for p in mass.players.all_players() if getattr(p, "player_id", None) == pid),
+        None,
+    )
+    mass.players.get_active_queue = lambda player: mass.player_queues.get(
+        getattr(player, "active_source", None) or getattr(player, "player_id", "")
+    )
     mass.create_task = lambda coro: asyncio.create_task(coro)
     return mass
