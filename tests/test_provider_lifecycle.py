@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -113,6 +114,8 @@ async def test_lifecycle_routes_and_fail_closed_updates(
         assert app_resp.headers.get("Cache-Control") == "no-store"
         html = await app_resp.text()
         assert "./telegram-web-app.js" in html
+        assert re.search(r"\./app\.css\?v=[0-9a-f]{10}", html)
+        assert re.search(r"\./app\.js\?v=[0-9a-f]{10}", html)
 
         missing_resp = await client.get("/telegram/unknown")
         assert missing_resp.status == 404

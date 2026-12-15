@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -125,7 +126,7 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         username = bot_profile.get("username")
         self._bot_username = str(username) if username else None
 
-        self._miniapp_html = await asyncio.to_thread(MINIAPP_INDEX_PATH.read_text, encoding="utf-8")
+        miniapp_html = await asyncio.to_thread(MINIAPP_INDEX_PATH.read_text, encoding="utf-8")
         loaded_assets: dict[str, tuple[str, str]] = {}
         for route_suffix, (filename, content_type) in MINIAPP_ASSETS.items():
             asset_text = await asyncio.to_thread(
@@ -133,6 +134,9 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
                 encoding="utf-8",
             )
             loaded_assets[route_suffix] = (asset_text, content_type)
+            asset_hash = hashlib.sha256(asset_text.encode("utf-8")).hexdigest()[:10]
+            miniapp_html = miniapp_html.replace(f"./{filename}", f"./{filename}?v={asset_hash}")
+        self._miniapp_html = miniapp_html
         self._miniapp_assets = loaded_assets
         self._unregister_routes = self.mass.webserver.register_dynamic_route(
             f"{self._mount_path}/*",

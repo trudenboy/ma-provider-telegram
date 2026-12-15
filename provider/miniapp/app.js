@@ -27,6 +27,8 @@
     elapsedTimer: null,
     toastTimer: null,
     authRetried: false,
+    currentTab: "viewPlayer",
+    playbackBusy: false,
   };
 
   const el = {};
@@ -49,6 +51,7 @@
       "btnPlayPause",
       "iconPlay",
       "iconPause",
+      "iconSpinner",
       "btnNext",
       "btnRepeat",
       "repeatBadge",
@@ -64,6 +67,14 @@
       "searchChips",
       "searchHeader",
       "searchList",
+      "miniPlayer",
+      "miniThumbWrap",
+      "miniTitle",
+      "miniSub",
+      "miniPlayPause",
+      "miniIconPlay",
+      "miniIconPause",
+      "miniSpinner",
       "playerSheet",
       "playerList",
       "closePlayerSheet",
@@ -87,14 +98,82 @@
     }
   }
 
-  function showToast(msg) {
+  function hapticNotification(type) {
+    const hf = state.tg && state.tg.HapticFeedback;
+    if (hf && typeof hf.notificationOccurred === "function") {
+      try {
+        hf.notificationOccurred(type || "success");
+      } catch (_) {}
+    }
+  }
+
+  function showToast(msg, variant) {
     if (!el.toast) return;
     el.toast.textContent = msg;
+    el.toast.classList.remove("success", "error");
+    if (variant === "success" || variant === "error") {
+      el.toast.classList.add(variant);
+    }
     el.toast.hidden = false;
     clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(function () {
       el.toast.hidden = true;
     }, 2400);
+  }
+
+  function switchTab(targetTab) {
+    state.currentTab = targetTab;
+    document.querySelectorAll(".tab-btn").forEach(function (b) {
+      b.classList.toggle("active", b.dataset.tab === targetTab);
+    });
+    document.querySelectorAll(".view").forEach(function (v) {
+      v.classList.toggle("active", v.id === targetTab);
+    });
+    renderMiniPlayer();
+  }
+
+  function setPlayBusy(busy, label) {
+    state.playbackBusy = Boolean(busy);
+    if (el.btnPlayPause) {
+      el.btnPlayPause.classList.toggle("is-busy", state.playbackBusy);
+    }
+    if (el.miniPlayPause) {
+      el.miniPlayPause.classList.toggle("is-busy", state.playbackBusy);
+    }
+    if (state.playbackBusy) {
+      el.iconPlay.hidden = true;
+      el.iconPause.hidden = true;
+      el.iconSpinner.hidden = false;
+      el.miniIconPlay.hidden = true;
+      el.miniIconPause.hidden = true;
+      el.miniSpinner.hidden = false;
+      if (label && el.activePlayerState) {
+        el.activePlayerState.textContent = label;
+        el.activePlayerState.classList.remove("is-playing");
+        el.activePlayerState.classList.add("is-loading");
+      }
+    } else {
+      el.iconSpinner.hidden = true;
+      el.miniSpinner.hidden = true;
+      renderPlayerBar();
+      renderNowPlaying();
+    }
+  }
+
+  function runBusyControl(buttonEl, fn) {
+    if (buttonEl && buttonEl.classList.contains("is-busy")) {
+      return Promise.resolve();
+    }
+    if (buttonEl) {
+      buttonEl.classList.add("is-busy");
+    }
+    return Promise.resolve()
+      .then(fn)
+      .finally(function () {
+        if (buttonEl) {
+          buttonEl.classList.remove("is-busy");
+        }
+      });
   }
 
   function setConnStatus(status) {
@@ -518,6 +597,7 @@
       await loadRecentlyPlayed();
       return;
     }
+    el.searchHeader.textContent = "Searching...";
     const mediaTypes =
       state.searchFilter === "all"
         ? ["track", "album", "artist", "playlist"]
@@ -541,19 +621,75 @@
       el.searchHeader.textContent = "Results (" + combined.length + ")";
       renderMediaList(el.searchList, combined);
     } catch (err) {
-      showToast(err.message);
+      showToast(err.message || "Search failed", "error");
     }
   }
 
   function renderPlayerBar() {
     const player = getActivePlayer();
+    el.activePlayerState.classList.remove("is-playing", "is-loading");
     if (!player) {
       el.activePlayerName.textContent = "No players found";
       el.activePlayerState.textContent = state.authenticated ? "Ready" : "Connecting";
       return;
     }
     el.activePlayerName.textContent = player.display_name || player.name || player.player_id;
-    el.activePlayerState.textContent = player.playback_state || "idle";
+    if (state.playbackBusy) {
+      el.activePlayerState.textContent = "Starting...";
+      el.activePlayerState.classList.add("is-loading");
+      return;
+    }
+    const playbackState = player.playback_state || "idle";
+    el.activePlayerState.textContent = playbackState;
+    if (playbackState === "playing") {
+      el.activePlayerState.classList.add("is-playing");
+    }
+  }
+
+  function renderMiniPlayer() {
+    if (!el.miniPlayer) return;
+    const player = getActivePlayer();
+    const queue = getActiveQueue();
+    const item = queue && queue.current_item;
+    const media = (item && (item.media_item || item)) || (player && player.current_media);
+
+    if (state.currentTab === "viewPlayer" || !media) {
+      el.miniPlayer.hidden = true;
+      document.body.classList.remove("has-mini-player");
+      return;
+    }
+
+    const title = media.name || media.title || "Nothing playing";
+    const artist = formatArtists(media) || media.artist || "";
+    const playbackState = (queue && queue.state) || (player && player.playback_state) || "idle";
+    const isPlaying = playbackState === "playing";
+
+    el.miniTitle.textContent = title;
+    el.miniSub.textContent = artist || playbackState;
+
+    const artUrl = resolveImageUrl(item || media || player, 160);
+    el.miniThumbWrap.textContent = "";
+    if (artUrl) {
+      const img = document.createElement("img");
+      img.src = artUrl;
+      img.alt = "";
+      el.miniThumbWrap.appendChild(img);
+    } else {
+      el.miniThumbWrap.textContent = "♪";
+    }
+
+    if (state.playbackBusy) {
+      el.miniIconPlay.hidden = true;
+      el.miniIconPause.hidden = true;
+      el.miniSpinner.hidden = false;
+    } else {
+      el.miniSpinner.hidden = true;
+      el.miniIconPlay.hidden = isPlaying;
+      el.miniIconPause.hidden = !isPlaying;
+    }
+
+    el.miniPlayer.hidden = false;
+    document.body.classList.add("has-mini-player");
   }
 
   function renderNowPlaying() {
@@ -582,8 +718,17 @@
 
     const playbackState = (queue && queue.state) || (player && player.playback_state) || "idle";
     const isPlaying = playbackState === "playing";
-    el.iconPlay.hidden = isPlaying;
-    el.iconPause.hidden = !isPlaying;
+    if (state.playbackBusy) {
+      el.iconPlay.hidden = true;
+      el.iconPause.hidden = true;
+      el.iconSpinner.hidden = false;
+    } else {
+      el.iconSpinner.hidden = true;
+      el.iconPlay.hidden = isPlaying;
+      el.iconPause.hidden = !isPlaying;
+    }
+
+    renderMiniPlayer();
 
     const elapsed = Number((queue && queue.elapsed_time) || (player && player.elapsed_time) || 0);
     const duration = getTrackDuration(queue, player);
@@ -674,14 +819,29 @@
       row.appendChild(meta);
 
       row.addEventListener("click", function () {
-        if (!queue) return;
+        if (!queue || row.classList.contains("is-busy")) return;
+        const itemTitle = media.name || qItem.name || "track";
         haptic("light");
+        row.classList.add("is-busy");
+        showToast("Starting: " + itemTitle);
+        setPlayBusy(true, "Starting...");
         sendCommand("player_queues/play_index", {
           queue_id: queue.queue_id,
           index: qItem.queue_item_id || idx,
-        }).catch(function (err) {
-          showToast(err.message);
-        });
+        })
+          .then(function () {
+            hapticNotification("success");
+            showToast("Playing: " + itemTitle, "success");
+            switchTab("viewPlayer");
+          })
+          .catch(function (err) {
+            hapticNotification("error");
+            showToast(err.message || "Failed to start track", "error");
+          })
+          .finally(function () {
+            row.classList.remove("is-busy");
+            setPlayBusy(false);
+          });
       });
 
       el.queueList.appendChild(row);
@@ -724,38 +884,76 @@
       addBtn.title = "Add to queue";
       addBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
-        playOrEnqueue(item, "add");
+        playOrEnqueue(item, "add", row, addBtn);
       });
       row.appendChild(addBtn);
 
       row.addEventListener("click", function () {
-        playOrEnqueue(item, "play");
+        playOrEnqueue(item, "play", row, null);
       });
 
       container.appendChild(row);
     });
   }
 
-  function playOrEnqueue(item, option) {
+  function playOrEnqueue(item, option, rowEl, actionBtn) {
+    if ((rowEl && rowEl.classList.contains("is-busy")) || (actionBtn && actionBtn.classList.contains("is-busy"))) {
+      return;
+    }
     const queue = getActiveQueue();
     const player = getActivePlayer();
     const targetId = (queue && queue.queue_id) || (player && player.player_id);
     if (!targetId) {
-      showToast("Select a player first.");
+      showToast("Select a player first.", "error");
       return;
     }
     const mediaRef = item.uri || item;
+    const itemTitle = item.name || "track";
     haptic("medium");
+
+    if (rowEl) rowEl.classList.add("is-busy");
+    let prevActionText = "+";
+    if (actionBtn) {
+      prevActionText = actionBtn.textContent;
+      actionBtn.classList.add("is-busy");
+      actionBtn.textContent = "";
+      const sp = document.createElement("span");
+      sp.className = "spinner small";
+      actionBtn.appendChild(sp);
+    }
+
+    if (option === "play") {
+      setPlayBusy(true, "Starting...");
+      showToast("Starting: " + itemTitle);
+    } else {
+      showToast("Adding to queue...");
+    }
+
     sendCommand("player_queues/play_media", {
       queue_id: targetId,
       media: mediaRef,
       option: option,
     })
       .then(function () {
-        showToast(option === "add" ? "Added to queue" : "Playing: " + (item.name || "track"));
+        hapticNotification("success");
+        showToast(option === "add" ? "Added to queue" : "Playing: " + itemTitle, "success");
+        if (option === "play") {
+          switchTab("viewPlayer");
+        }
       })
       .catch(function (err) {
-        showToast(err.message);
+        hapticNotification("error");
+        showToast(err.message || "Playback failed", "error");
+      })
+      .finally(function () {
+        if (rowEl) rowEl.classList.remove("is-busy");
+        if (actionBtn) {
+          actionBtn.classList.remove("is-busy");
+          actionBtn.textContent = prevActionText;
+        }
+        if (option === "play") {
+          setPlayBusy(false);
+        }
       });
   }
 
@@ -819,15 +1017,45 @@
     document.querySelectorAll(".tab-btn").forEach(function (btn) {
       btn.addEventListener("click", function () {
         haptic("light");
-        const target = btn.dataset.tab;
-        document.querySelectorAll(".tab-btn").forEach(function (b) {
-          b.classList.toggle("active", b === btn);
-        });
-        document.querySelectorAll(".view").forEach(function (v) {
-          v.classList.toggle("active", v.id === target);
-        });
+        switchTab(btn.dataset.tab);
       });
     });
+
+    if (el.miniPlayer) {
+      el.miniPlayer.addEventListener("click", function () {
+        haptic("light");
+        switchTab("viewPlayer");
+      });
+      el.miniPlayer.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          haptic("light");
+          switchTab("viewPlayer");
+        }
+      });
+    }
+
+    function triggerPlayPause() {
+      const player = getActivePlayer();
+      if (!player || state.playbackBusy) return;
+      haptic("medium");
+      setPlayBusy(true, "Sending...");
+      sendCommand("players/cmd/play_pause", { player_id: player.player_id })
+        .catch(function (err) {
+          hapticNotification("error");
+          showToast(err.message || "Command failed", "error");
+        })
+        .finally(function () {
+          setPlayBusy(false);
+        });
+    }
+
+    if (el.miniPlayPause) {
+      el.miniPlayPause.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        triggerPlayPause();
+      });
+    }
 
     el.playerPickerBtn.addEventListener("click", function () {
       haptic("light");
@@ -843,21 +1071,21 @@
       if (ev.target === el.playerSheet) el.playerSheet.hidden = true;
     });
 
-    el.btnPlayPause.addEventListener("click", function () {
-      const player = getActivePlayer();
-      if (!player) return;
-      haptic("medium");
-      sendCommand("players/cmd/play_pause", { player_id: player.player_id }).catch(function (err) {
-        showToast(err.message);
-      });
-    });
+    el.btnPlayPause.addEventListener("click", triggerPlayPause);
 
     el.btnPrev.addEventListener("click", function () {
       const player = getActivePlayer();
       if (!player) return;
       haptic("light");
-      sendCommand("players/cmd/previous", { player_id: player.player_id }).catch(function (err) {
-        showToast(err.message);
+      runBusyControl(el.btnPrev, function () {
+        return sendCommand("players/cmd/previous", { player_id: player.player_id })
+          .then(function () {
+            showToast("Previous track");
+          })
+          .catch(function (err) {
+            hapticNotification("error");
+            showToast(err.message || "Command failed", "error");
+          });
       });
     });
 
@@ -865,8 +1093,15 @@
       const player = getActivePlayer();
       if (!player) return;
       haptic("light");
-      sendCommand("players/cmd/next", { player_id: player.player_id }).catch(function (err) {
-        showToast(err.message);
+      runBusyControl(el.btnNext, function () {
+        return sendCommand("players/cmd/next", { player_id: player.player_id })
+          .then(function () {
+            showToast("Next track");
+          })
+          .catch(function (err) {
+            hapticNotification("error");
+            showToast(err.message || "Command failed", "error");
+          });
       });
     });
 
@@ -874,11 +1109,19 @@
       const queue = getActiveQueue();
       if (!queue) return;
       haptic("light");
-      sendCommand("player_queues/shuffle", {
-        queue_id: queue.queue_id,
-        shuffle_enabled: !queue.shuffle_enabled,
-      }).catch(function (err) {
-        showToast(err.message);
+      const nextVal = !queue.shuffle_enabled;
+      runBusyControl(el.btnShuffle, function () {
+        return sendCommand("player_queues/shuffle", {
+          queue_id: queue.queue_id,
+          shuffle_enabled: nextVal,
+        })
+          .then(function () {
+            showToast(nextVal ? "Shuffle on" : "Shuffle off");
+          })
+          .catch(function (err) {
+            hapticNotification("error");
+            showToast(err.message || "Command failed", "error");
+          });
       });
     });
 
@@ -889,11 +1132,18 @@
       const order = ["off", "all", "one"];
       const cur = queue.repeat_mode || "off";
       const nextMode = order[(order.indexOf(cur) + 1) % order.length];
-      sendCommand("player_queues/repeat", {
-        queue_id: queue.queue_id,
-        repeat_mode: nextMode,
-      }).catch(function (err) {
-        showToast(err.message);
+      runBusyControl(el.btnRepeat, function () {
+        return sendCommand("player_queues/repeat", {
+          queue_id: queue.queue_id,
+          repeat_mode: nextMode,
+        })
+          .then(function () {
+            showToast("Repeat: " + nextMode);
+          })
+          .catch(function (err) {
+            hapticNotification("error");
+            showToast(err.message || "Command failed", "error");
+          });
       });
     });
 
@@ -901,11 +1151,19 @@
       const player = getActivePlayer();
       if (!player) return;
       haptic("light");
-      sendCommand("players/cmd/volume_mute", {
-        player_id: player.player_id,
-        muted: !player.volume_muted,
-      }).catch(function (err) {
-        showToast(err.message);
+      const nextMuted = !player.volume_muted;
+      runBusyControl(el.btnMute, function () {
+        return sendCommand("players/cmd/volume_mute", {
+          player_id: player.player_id,
+          muted: nextMuted,
+        })
+          .then(function () {
+            showToast(nextMuted ? "Muted" : "Unmuted");
+          })
+          .catch(function (err) {
+            hapticNotification("error");
+            showToast(err.message || "Command failed", "error");
+          });
       });
     });
 
@@ -947,13 +1205,17 @@
       const queue = getActiveQueue();
       if (!queue) return;
       haptic("medium");
-      sendCommand("player_queues/clear", { queue_id: queue.queue_id })
-        .then(function () {
-          showToast("Queue cleared");
-        })
-        .catch(function (err) {
-          showToast(err.message);
-        });
+      runBusyControl(el.btnClearQueue, function () {
+        return sendCommand("player_queues/clear", { queue_id: queue.queue_id })
+          .then(function () {
+            hapticNotification("success");
+            showToast("Queue cleared", "success");
+          })
+          .catch(function (err) {
+            hapticNotification("error");
+            showToast(err.message || "Failed to clear queue", "error");
+          });
+      });
     });
 
     el.searchInput.addEventListener("input", function () {

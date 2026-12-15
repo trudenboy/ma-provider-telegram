@@ -79,6 +79,7 @@
               <svg id="iconPause" viewBox="0 0 24 24" width="32" height="32" fill="currentColor" hidden>
                 <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
               </svg>
+              <span class="spinner" id="iconSpinner" hidden aria-hidden="true"></span>
             </button>
             <button type="button" class="icon-btn" id="btnNext" aria-label="Next track" title="Next">
               <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
@@ -151,6 +152,23 @@
           <div class="list-container" id="searchList"></div>
         </section>
       </main>
+
+      <div class="mini-player" id="miniPlayer" role="button" tabindex="0" aria-label="Open player" hidden>
+        <div class="mini-thumb-wrap" id="miniThumbWrap">♪</div>
+        <div class="mini-meta">
+          <div class="mini-title" id="miniTitle">Nothing playing</div>
+          <div class="mini-sub" id="miniSub">Idle</div>
+        </div>
+        <button type="button" class="mini-play-btn" id="miniPlayPause" aria-label="Play or Pause">
+          <svg id="miniIconPlay" viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+            <path d="M8 5v14l11-7z" />
+          </svg>
+          <svg id="miniIconPause" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" hidden>
+            <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+          </svg>
+          <span class="spinner small" id="miniSpinner" hidden aria-hidden="true"></span>
+        </button>
+      </div>
 
       <nav class="tabbar" aria-label="Navigation">
         <button type="button" class="tab-btn active" data-tab="viewPlayer">
