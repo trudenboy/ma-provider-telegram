@@ -5,7 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-16
+
+### Added
+- Proactive provisioning of the dedicated non-admin `Telegram Mini App` (`USER` role) Music Assistant account on provider startup so administrators can configure player access filters or disable Mini App access in one click from **Settings → Users**.
+- Optional per-device **Keep audio in background** Sendspin toggle (in the active Sendspin banner and Player Picker sheet, disabled by default) with recovery from OS audio interruptions.
+- Media Session API integration for in-app Sendspin playback with track metadata, artwork, playback position, and lock-screen / media-key controls on supporting browsers.
+
+### Changed
+- Made the Remote Access Mini App HTTPS host (`CONF_REMOTE_MINIAPP_URL`) an explicit opt-in setting and updated the guided setup flow in **Auto** mode to pre-fill, explain, and allow editing or clearing the resolved Mini App URLs before saving.
+
+### Security
+- Lowered Mini App authentication tokens from administrator accounts to a dedicated non-admin `USER` account, automatically revoking legacy administrator Mini App tokens on re-authentication and rejecting disabled or administrator-elevated Mini App accounts.
 
 ## [1.1.0] - 2026-12-16
 
