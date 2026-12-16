@@ -21,6 +21,7 @@ from music_assistant.models.plugin import PluginProvider
 
 from .auth_bridge import (
     TelegramAuthError,
+    ensure_miniapp_user_provisioned,
     exchange_init_data_for_token,
     exchange_join_code_for_token,
 )
@@ -38,6 +39,7 @@ from .constants import (
     CONF_MINIAPP_URL,
     CONF_MOUNT_PATH,
     CONF_POLL_TIMEOUT,
+    CONF_REMOTE_MINIAPP_URL,
     CONNECTION_MODE_AUTO,
     CONNECTION_MODE_DIRECT_HTTPS,
     CONNECTION_MODE_REMOTE_ACCESS,
@@ -269,6 +271,7 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
             self._chat.start(self)
         self._poll_task = self.mass.create_task(self._run_polling_loop())
         await self.sync_bot_profile()
+        await ensure_miniapp_user_provisioned(self.mass)
         LOGGER.info(
             "Telegram provider initialized (bot=@%s, mount=%s, allowlist_size=%s)",
             self._bot_username or "unknown",
@@ -420,17 +423,26 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         if mode == CONNECTION_MODE_DIRECT_HTTPS:
             checks.append(await self._probe_direct_https(miniapp_url))
         elif mode == CONNECTION_MODE_REMOTE_ACCESS:
-            checks.append(
-                {
-                    "id": "miniapp",
-                    "status": "ok" if remote_connected and remote_id else "warn",
-                    "message": (
-                        f"Zero-Config WebRTC active (Remote ID {remote_id})."
-                        if remote_connected and remote_id
-                        else "Remote Access WebRTC gateway is not connected yet."
-                    ),
-                }
-            )
+            if not miniapp_url:
+                checks.append(
+                    {
+                        "id": "miniapp",
+                        "status": "warn",
+                        "message": "Remote Access is selected, but the Mini App HTTPS URL is not set in plugin settings.",
+                    }
+                )
+            else:
+                checks.append(
+                    {
+                        "id": "miniapp",
+                        "status": "ok" if remote_connected and remote_id else "warn",
+                        "message": (
+                            f"Zero-Config WebRTC active (Remote ID {remote_id})."
+                            if remote_connected and remote_id
+                            else "Remote Access WebRTC gateway is not connected yet."
+                        ),
+                    }
+                )
         else:
             checks.append(
                 {
@@ -772,6 +784,8 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
         connection_mode = raw_mode if isinstance(raw_mode, str) else CONNECTION_MODE_AUTO
         raw_url = self.get_config_value(CONF_MINIAPP_URL, "")
         explicit_url = raw_url if isinstance(raw_url, str) else ""
+        raw_remote_url = self.get_config_value(CONF_REMOTE_MINIAPP_URL, "")
+        hosted_app_url = raw_remote_url if isinstance(raw_remote_url, str) else ""
 
         webserver = getattr(self.mass, "webserver", None)
         raw_external = getattr(webserver, "external_url", None)
@@ -785,6 +799,7 @@ class TelegramProvider(PluginProvider):  # type: ignore[misc, unused-ignore]
             mount_path=self._mount_path,
             remote_id=remote_id,
             remote_connected=remote_connected,
+            hosted_app_url=hosted_app_url,
         )
 
     async def _probe_direct_https(self, miniapp_url: str) -> dict[str, str]:

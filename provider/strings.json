@@ -14,6 +14,9 @@
     "setup_remote_access_hint": {
       "label": "No public HTTPS URL or active Remote Access detected. You can finish setup in Chat bot only mode (/now, /players, /search) or enable Settings → System → Remote Access in Music Assistant to unlock the Zero-Config Mini App without port forwarding."
     },
+    "setup_remote_miniapp_url_alert": {
+      "label": "Remote Access Mini App HTTPS host: Telegram requires a public HTTPS URL to open a Mini App. When you have no domain of your own, the field below uses a static WebRTC Mini App host (default https://trudenboy.github.io/ma-provider-telegram/app/) that connects over encrypted WebRTC (#rid=...) with a non-admin USER account. You may replace it with your own HTTPS static copy of provider/miniapp/ or clear it for bot-only mode."
+    },
     "setup_docker_ip_alert": {
       "label": "Streamserver currently advertises {0}, which looks unreachable by LAN speakers. If audio does not play, set your host LAN IP in Settings → System → Network → Streamserver."
     },
@@ -31,7 +34,7 @@
     },
     "connection_mode": {
       "label": "Connection mode",
-      "description": "How Telegram opens the Mini App:\n- **Auto:** Uses Direct HTTPS if configured, otherwise Zero-Config WebRTC when Remote Access is connected.\n- **Zero-Config Remote Access (WebRTC):** Works behind NAT, Docker, or Home Assistant OS without a domain or SSL certificate.\n- **Direct HTTPS:** Connects straight to your reverse proxy / Cloudflare Tunnel / Tailscale Funnel.\n- **Chat bot only:** Disables the Mini App button; control everything via `/now`, `/players`, and `/search`.",
+      "description": "How Telegram opens the Mini App:\n- **Auto:** Uses Direct HTTPS if configured, otherwise Remote Access WebRTC when an HTTPS Mini App host is confirmed below.\n- **Zero-Config Remote Access (WebRTC):** Works behind NAT, Docker, or Home Assistant OS using encrypted WebRTC and the configured Remote Access Mini App HTTPS URL.\n- **Direct HTTPS:** Connects straight to your reverse proxy / Cloudflare Tunnel / Tailscale Funnel.\n- **Chat bot only:** Disables the Mini App button; control everything via `/now`, `/players`, and `/search`.",
       "options": {
         "auto": "Auto (recommended)",
         "remote_access": "Zero-Config Remote Access (WebRTC)",
@@ -40,8 +43,12 @@
       }
     },
     "miniapp_url": {
-      "label": "Mini App HTTPS URL (optional)",
-      "description": "Only needed for custom reverse-proxy setups in **Direct HTTPS** mode (e.g. `https://ma.example.com/telegram/app`). Leave blank for **Auto** or **Zero-Config Remote Access**, and do not paste Home Assistant Ingress URLs."
+      "label": "Direct HTTPS Mini App URL (optional)",
+      "description": "Used in **Auto** or **Direct HTTPS** mode when your server has its own reverse proxy / domain (e.g. `https://ma.example.com/telegram/app`). Pre-filled automatically when MA External URL is HTTPS; edit or clear as needed, and never use Home Assistant Ingress URLs."
+    },
+    "remote_miniapp_url": {
+      "label": "Remote Access Mini App HTTPS URL (optional)",
+      "description": "Static HTTPS Mini App host used in **Auto** (when no Direct HTTPS URL is available) or **Remote Access (WebRTC)** mode. MA appends `#rid=<remote_id>&mount=<mount_path>` so Telegram opens the static shell and connects over WebRTC with a non-admin USER token. Change to self-host `provider/miniapp/` or clear to disable external hosting."
     },
     "mount_path": {
       "label": "Webserver mount path",
@@ -75,7 +82,7 @@
     },
     "connection": {
       "title": "Step 3: Connection Mode & Access",
-      "description": "**Auto-detected endpoint:** `{0}`\n\n- **No domain / behind NAT / Home Assistant OS?** Keep **Auto** (with Settings → System → Remote Access enabled) or choose **Zero-Config Remote Access (WebRTC)** — Music Assistant uses its built-in encrypted WebRTC gateway and does not require port forwarding or SSL.\n- **Own HTTPS domain (nginx, Cloudflare, Tailscale)?** Leave **Auto** (if External URL is set) or choose **Direct HTTPS**.\n- **Chat-only / Linux Desktop fallback:** Commands `/now`, `/players`, `/search`, `/invite` work in every mode without HTTPS or WebView."
+      "description": "**Auto-detected endpoint:** `{0}`\n\n- **How URLs work in Auto mode:** If Direct HTTPS URL is present (or External URL is HTTPS), Telegram opens your server directly. Otherwise, if MA Remote Access is active, **Remote Access Mini App HTTPS URL** is used so Telegram can open the static WebView shell and connect over encrypted WebRTC using a dedicated non-admin `USER` account.\n- **Full control:** You can inspect, edit to your own HTTPS host, or clear either URL below at any time.\n- **Chat-only / Linux Desktop fallback:** Commands `/now`, `/players`, `/search`, `/invite` work in every mode without HTTPS or WebView."
     }
   },
   "page": {

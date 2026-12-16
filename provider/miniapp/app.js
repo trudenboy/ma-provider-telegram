@@ -1,13 +1,28 @@
 /* Music Assistant Telegram Mini App */
 import { createStorageAdapter, TransportSession } from "./transport.js";
-import { MaSendspinPlayer, resolveDeviceName } from "./sendspin.js";
+import {
+  MaSendspinPlayer,
+  clearMediaSession,
+  resolveDeviceName,
+  syncMediaSession,
+} from "./sendspin.js";
 
 const TOKEN_KEY = "ma_tg_token";
   const PLAYER_KEY = "ma_tg_player_id";
   const REMOTE_ID_KEY = "ma_tg_remote_id";
   const SENDSPIN_CLIENT_KEY = "ma_tg_sendspin_client_id";
   const SENDSPIN_NAME_KEY = "ma_tg_sendspin_device_name";
+  const SENDSPIN_BG_KEY = "ma_tg_sendspin_background";
   const MAX_IMAGE_CACHE = 80;
+
+  function parseBoolPref(raw, defaultValue = false) {
+    if (typeof raw === "boolean") return raw;
+    if (typeof raw !== "string") return Boolean(defaultValue);
+    const clean = raw.trim().toLowerCase();
+    if (clean === "1" || clean === "true") return true;
+    if (clean === "0" || clean === "false") return false;
+    return Boolean(defaultValue);
+  }
 
   function parseHashConfig(hashStr, searchStr, startParam) {
     const rawHash = (
@@ -162,6 +177,7 @@ const TOKEN_KEY = "ma_tg_token";
     playbackBusy: false,
     inForeground: true,
     sendspinEnabled: true,
+    sendspinKeepBackground: false,
     sendspinPlayer: null,
     sendspinClientId: "",
     customDeviceName: "",
@@ -258,6 +274,7 @@ const TOKEN_KEY = "ma_tg_token";
       "btnListenHere",
       "sendspinBanner",
       "sendspinStatusText",
+      "btnToggleBgAudio",
       "partyBanner",
       "partyTitleText",
       "partyTokensText",
@@ -310,6 +327,8 @@ const TOKEN_KEY = "ma_tg_token";
       "deviceNameBar",
       "deviceNameInput",
       "btnSaveDeviceName",
+      "bgAudioRow",
+      "bgAudioToggle",
       "playerList",
       "closePlayerSheet",
       "authOverlay",
@@ -477,9 +496,51 @@ const TOKEN_KEY = "ma_tg_token";
     });
   }
 
+  function syncBackgroundAudioUI() {
+    const keepBg = Boolean(state.sendspinKeepBackground);
+    if (el.bgAudioToggle) {
+      el.bgAudioToggle.checked = keepBg;
+    }
+    if (el.btnToggleBgAudio) {
+      el.btnToggleBgAudio.textContent = keepBg ? "BG: On" : "BG: Off";
+      el.btnToggleBgAudio.classList.toggle("active", keepBg);
+      el.btnToggleBgAudio.setAttribute("aria-pressed", keepBg ? "true" : "false");
+    }
+    if (el.btnListenHere) {
+      el.btnListenHere.title = keepBg
+        ? "Listen on this device (background allowed)"
+        : "Listen on this device (foreground only)";
+    }
+  }
+
+  function setSendspinBackgroundAllowed(enabled, silent) {
+    state.sendspinKeepBackground = Boolean(enabled);
+    storage.setDevice(SENDSPIN_BG_KEY, state.sendspinKeepBackground ? "1" : "0");
+    if (state.sendspinPlayer) {
+      state.sendspinPlayer.setPauseInBackground(!state.sendspinKeepBackground);
+    }
+    syncBackgroundAudioUI();
+    if (state.sendspinPlayer && state.sendspinPlayer.active) {
+      updateSendspinUI(state.sendspinPlayer.status);
+    }
+    if (!silent) {
+      showToast(
+        state.sendspinKeepBackground
+          ? "Background audio enabled (OS/WebView may still pause when locked)"
+          : "Background audio disabled (foreground only)"
+      );
+    }
+  }
+
   async function initSendspinIdentity() {
     await getOrCreateSendspinClientId();
     state.customDeviceName = (await storage.getDevice(SENDSPIN_NAME_KEY)).trim();
+    const rawBg = await storage.getDevice(SENDSPIN_BG_KEY);
+    state.sendspinKeepBackground = parseBoolPref(rawBg, false);
+    if (state.sendspinPlayer) {
+      state.sendspinPlayer.setPauseInBackground(!state.sendspinKeepBackground);
+    }
+    syncBackgroundAudioUI();
     if (el.deviceNameInput) {
       el.deviceNameInput.value = state.customDeviceName;
       el.deviceNameInput.placeholder = getEffectiveSendspinDeviceName(state.sendspinClientId);
@@ -493,6 +554,7 @@ const TOKEN_KEY = "ma_tg_token";
       state.sendspinPlayer = new MaSendspinPlayer({
         clientId: cid,
         name: deviceName,
+        pauseInBackground: !state.sendspinKeepBackground,
         onStatusChange: updateSendspinUI,
         onResumeNeeded: function () {
           showToast("Tap Listen Here to resume audio");
@@ -500,6 +562,7 @@ const TOKEN_KEY = "ma_tg_token";
       });
     } else {
       state.sendspinPlayer.setIdentity(cid, deviceName);
+      state.sendspinPlayer.setPauseInBackground(!state.sendspinKeepBackground);
     }
     return state.sendspinPlayer;
   }
@@ -514,6 +577,86 @@ const TOKEN_KEY = "ma_tg_token";
     await player.start(startOpts);
   }
 
+  function updateMediaSession(artworkOverride) {
+    const ms = typeof navigator !== "undefined" ? navigator.mediaSession : null;
+    if (!ms) return;
+    if (!state.sendspinPlayer || !state.sendspinPlayer.active) {
+      clearMediaSession(ms);
+      return;
+    }
+    const player = getActivePlayer();
+    const queue = getActiveQueue();
+    const item = queue && queue.current_item;
+    const media = (item && (item.media_item || item)) || (player && player.current_media);
+    const title = (media && (media.name || media.title)) || "Music Assistant";
+    const artist = formatArtists(media) || (media && media.artist) || "";
+    const album = (media && media.album && (media.album.name || media.album)) || "";
+    const playbackStateRaw = getEffectivePlaybackState(queue, player);
+    const playbackState =
+      playbackStateRaw === "playing"
+        ? "playing"
+        : playbackStateRaw === "paused"
+          ? "paused"
+          : "none";
+    const elapsed = Number((queue && queue.elapsed_time) || (player && player.elapsed_time) || 0);
+    const duration = getTrackDuration(queue, player);
+    let artworkUrl = "";
+    if (typeof artworkOverride === "string") {
+      artworkUrl = artworkOverride;
+    } else if (el.artImg && !el.artImg.hidden && el.artImg.src) {
+      artworkUrl = el.artImg.src;
+    }
+
+    const activePlayerId = player && player.player_id;
+    const canControl = Boolean(activePlayerId && !state.partyModeActive);
+    const handlers = {
+      play: canControl
+        ? function () {
+            ensureSendspinPlayer().unlockAudioContext();
+            sendCommand("players/cmd/play", { player_id: activePlayerId }).catch(function () {});
+          }
+        : null,
+      pause: canControl
+        ? function () {
+            sendCommand("players/cmd/pause", { player_id: activePlayerId }).catch(function () {});
+          }
+        : null,
+      previoustrack: canControl
+        ? function () {
+            sendCommand("players/cmd/previous", { player_id: activePlayerId }).catch(
+              function () {}
+            );
+          }
+        : null,
+      nexttrack: canControl
+        ? function () {
+            sendCommand("players/cmd/next", { player_id: activePlayerId }).catch(function () {});
+          }
+        : null,
+      stop: function () {
+        if (state.sendspinPlayer && state.sendspinPlayer.active) {
+          toggleSendspinPlayback();
+        }
+      },
+    };
+
+    const metaCtor = typeof MediaMetadata !== "undefined" ? MediaMetadata : null;
+    syncMediaSession(
+      ms,
+      metaCtor,
+      {
+        title: title,
+        artist: artist,
+        album: typeof album === "string" ? album : "",
+        artworkUrl: artworkUrl,
+        playbackState: playbackState,
+        duration: duration,
+        position: elapsed,
+      },
+      handlers
+    );
+  }
+
   function updateSendspinUI(status) {
     const active = status && status !== "idle";
     if (el.btnListenHere) {
@@ -523,14 +666,25 @@ const TOKEN_KEY = "ma_tg_token";
       setVisible(el.sendspinBanner, Boolean(active));
     }
     if (el.sendspinStatusText && active) {
-      const labels = {
-        connecting: "Connecting in-app audio...",
-        connected: "Listening here · foreground only (ready)",
-        streaming: "Listening here · foreground audio playing",
-        paused: "Audio paused while Telegram is in background",
-      };
-      el.sendspinStatusText.textContent = labels[status] || "Listening here · foreground only";
+      const keepBg = Boolean(state.sendspinKeepBackground);
+      const labels = keepBg
+        ? {
+            connecting: "Connecting in-app audio...",
+            connected: "Listening here · background allowed (ready)",
+            streaming: "Listening here · background audio allowed",
+            paused: "Audio paused by OS · return or tap Listen Here",
+          }
+        : {
+            connecting: "Connecting in-app audio...",
+            connected: "Listening here · foreground only (ready)",
+            streaming: "Listening here · foreground audio playing",
+            paused: "Audio paused while Telegram is in background",
+          };
+      el.sendspinStatusText.textContent =
+        labels[status] ||
+        (keepBg ? "Listening here · background allowed" : "Listening here · foreground only");
     }
+    updateMediaSession();
   }
 
   async function detectSendspinAvailability() {
@@ -557,6 +711,9 @@ const TOKEN_KEY = "ma_tg_token";
     }
     if (el.deviceNameBar) {
       setVisible(el.deviceNameBar, Boolean(state.sendspinEnabled));
+    }
+    if (el.bgAudioRow) {
+      setVisible(el.bgAudioRow, Boolean(state.sendspinEnabled));
     }
   }
 
@@ -603,7 +760,12 @@ const TOKEN_KEY = "ma_tg_token";
         state.selectedPlayerId = clientId;
       }
       storage.setDevice(PLAYER_KEY, clientId);
-      showToast("In-app audio active (foreground only)", "success");
+      showToast(
+        state.sendspinKeepBackground
+          ? "In-app audio active (background allowed)"
+          : "In-app audio active (foreground only)",
+        "success"
+      );
     } catch (err) {
       showToast((err && err.message) || "Failed to start in-app audio", "error");
     }
@@ -1040,10 +1202,12 @@ const TOKEN_KEY = "ma_tg_token";
       function () {
         el.artImg.hidden = false;
         el.artFallback.hidden = true;
+        updateMediaSession(el.artImg.src);
       },
       function () {
         el.artImg.hidden = true;
         el.artFallback.hidden = false;
+        updateMediaSession("");
       }
     );
 
@@ -1086,6 +1250,7 @@ const TOKEN_KEY = "ma_tg_token";
     }
     setVisible(el.iconVol, !muted);
     setVisible(el.iconMuted, muted);
+    updateMediaSession();
   }
 
   function updateSeekUI(elapsed, duration) {
@@ -1382,6 +1547,7 @@ const TOKEN_KEY = "ma_tg_token";
     if (el.btnClearQueue) setVisible(el.btnClearQueue, !active);
     if (el.btnTransferQueue) setVisible(el.btnTransferQueue, !active);
     if (el.deviceNameBar) setVisible(el.deviceNameBar, !active && Boolean(state.sendspinEnabled));
+    if (el.bgAudioRow) setVisible(el.bgAudioRow, !active && Boolean(state.sendspinEnabled));
     if (el.tabLabelPlayer) el.tabLabelPlayer.textContent = active ? "Party" : "Player";
     if (el.tabLabelQueue) el.tabLabelQueue.textContent = active ? "Party Queue" : "Queue";
     if (el.tabLabelSearch) el.tabLabelSearch.textContent = active ? "Request" : "Search";
@@ -1846,6 +2012,7 @@ const TOKEN_KEY = "ma_tg_token";
       state.playerSheetMode = "select";
       if (el.playerSheetTitle) el.playerSheetTitle.textContent = "Select Player";
       if (el.deviceNameBar) setVisible(el.deviceNameBar, Boolean(state.sendspinEnabled));
+      if (el.bgAudioRow) setVisible(el.bgAudioRow, Boolean(state.sendspinEnabled));
       if (el.deviceNameInput) {
         el.deviceNameInput.value = state.customDeviceName;
         if (state.sendspinClientId) {
@@ -1881,6 +2048,20 @@ const TOKEN_KEY = "ma_tg_token";
       el.btnListenHere.addEventListener("click", function () {
         haptic("medium");
         toggleSendspinPlayback();
+      });
+    }
+
+    if (el.btnToggleBgAudio) {
+      el.btnToggleBgAudio.addEventListener("click", function () {
+        haptic("light");
+        setSendspinBackgroundAllowed(!state.sendspinKeepBackground, false);
+      });
+    }
+
+    if (el.bgAudioToggle) {
+      el.bgAudioToggle.addEventListener("change", function () {
+        haptic("light");
+        setSendspinBackgroundAllowed(Boolean(el.bgAudioToggle.checked), false);
       });
     }
 
@@ -2029,6 +2210,7 @@ const TOKEN_KEY = "ma_tg_token";
         state.playerSheetMode = "transfer";
         if (el.playerSheetTitle) el.playerSheetTitle.textContent = "Transfer Queue";
         if (el.deviceNameBar) setVisible(el.deviceNameBar, false);
+        if (el.bgAudioRow) setVisible(el.bgAudioRow, false);
         renderPlayerList();
         el.playerSheet.hidden = false;
       });
@@ -2212,6 +2394,7 @@ const TOKEN_KEY = "ma_tg_token";
   }
 
 export {
+  parseBoolPref,
   parseHashConfig,
   createPartyTokenBucket,
   consumePartyToken,

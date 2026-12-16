@@ -98,7 +98,7 @@ function buildClientHello(clientId, name) {
       device_info: {
         product_name: cleanName,
         manufacturer: "Music Assistant",
-        software_version: "1.1.0",
+        software_version: "1.2.0",
       },
       "player@v1_support": {
         supported_formats: [
@@ -142,6 +142,7 @@ class MaSendspinPlayer {
     this.volume = 100;
     this.muted = false;
     this.streamFormat = null;
+    this.pauseInBackground = options.pauseInBackground !== false;
 
     this.audioCtx = null;
     this.gainNode = null;
@@ -173,6 +174,10 @@ class MaSendspinPlayer {
     }
   }
 
+  setPauseInBackground(enabled) {
+    this.pauseInBackground = enabled !== false;
+  }
+
   unlockAudioContext() {
     const Ctor =
       this.AudioContextClass ||
@@ -180,11 +185,14 @@ class MaSendspinPlayer {
     if (!Ctor) return false;
     if (!this.audioCtx || this.audioCtx.state === "closed") {
       this.audioCtx = new Ctor();
+      this.audioCtx.onstatechange = () => {
+        this._handleAudioContextStateChange();
+      };
       this.gainNode = this.audioCtx.createGain();
       this.gainNode.connect(this.audioCtx.destination);
       this._applyGain();
     }
-    if (this.audioCtx.state === "suspended" && typeof this.audioCtx.resume === "function") {
+    if (this.audioCtx.state !== "running" && typeof this.audioCtx.resume === "function") {
       this.audioCtx.resume().catch(function () {});
     }
     return true;
@@ -259,6 +267,7 @@ class MaSendspinPlayer {
 
     if (this.audioCtx) {
       try {
+        this.audioCtx.onstatechange = null;
         this.audioCtx.close();
       } catch (_) {}
       this.audioCtx = null;
@@ -272,6 +281,9 @@ class MaSendspinPlayer {
   handleVisibilityChange(isForeground) {
     if (!this.active) return;
     if (!isForeground) {
+      if (!this.pauseInBackground) {
+        return;
+      }
       this._flushAudio();
       if (this._helloReceived) {
         this._sendJson(buildClientState(this.volume, this.muted, false));
@@ -286,6 +298,14 @@ class MaSendspinPlayer {
       this._setStatus("paused");
       return;
     }
+    if (
+      !this.pauseInBackground &&
+      this.audioCtx &&
+      this.audioCtx.state === "running" &&
+      this.status !== "paused"
+    ) {
+      return;
+    }
     this.nextPlayTime = 0;
     if (!this.audioCtx) {
       if (this._helloReceived) {
@@ -294,7 +314,7 @@ class MaSendspinPlayer {
       this._setStatus(this.streamFormat ? "streaming" : "connected");
       return;
     }
-    if (this.audioCtx.state === "suspended" && typeof this.audioCtx.resume === "function") {
+    if (this.audioCtx.state !== "running" && typeof this.audioCtx.resume === "function") {
       this.audioCtx
         .resume()
         .then(() => {
@@ -321,6 +341,28 @@ class MaSendspinPlayer {
         this._sendJson(buildClientState(this.volume, this.muted, true));
       }
       this._setStatus(this.streamFormat ? "streaming" : "connected");
+    }
+  }
+
+  _handleAudioContextStateChange() {
+    if (!this.active || !this.audioCtx) return;
+    const ctxState = this.audioCtx.state;
+    if (ctxState === "running") {
+      if (this.status === "paused") {
+        this.nextPlayTime = 0;
+        if (this._helloReceived) {
+          this._sendJson(buildClientState(this.volume, this.muted, true));
+        }
+        this._setStatus(this.streamFormat ? "streaming" : "connected");
+      }
+      return;
+    }
+    if ((ctxState === "suspended" || ctxState === "interrupted") && !this.pauseInBackground) {
+      this._flushAudio();
+      if (this._helloReceived) {
+        this._sendJson(buildClientState(this.volume, this.muted, false));
+      }
+      this._setStatus("paused");
     }
   }
 
@@ -554,6 +596,75 @@ class MaSendspinPlayer {
   }
 }
 
+const MEDIA_SESSION_ACTIONS = ["play", "pause", "previoustrack", "nexttrack", "stop"];
+
+function syncMediaSession(mediaSession, MediaMetadataCtor, info, handlers) {
+  if (!mediaSession) return false;
+  const details = info || {};
+  const playbackState =
+    details.playbackState === "playing" || details.playbackState === "paused"
+      ? details.playbackState
+      : "none";
+  try {
+    mediaSession.playbackState = playbackState;
+  } catch (_) {}
+
+  const meta = {
+    title: String(details.title || "Music Assistant"),
+    artist: String(details.artist || ""),
+    album: String(details.album || ""),
+  };
+  if (typeof details.artworkUrl === "string" && details.artworkUrl.trim()) {
+    meta.artwork = [{ src: details.artworkUrl.trim() }];
+  }
+  try {
+    mediaSession.metadata = MediaMetadataCtor ? new MediaMetadataCtor(meta) : meta;
+  } catch (_) {}
+
+  if (
+    typeof mediaSession.setPositionState === "function" &&
+    Number.isFinite(details.duration) &&
+    details.duration > 0
+  ) {
+    const rawPos = Number.isFinite(details.position) ? details.position : 0;
+    const clampedPos = Math.max(0, Math.min(details.duration, rawPos));
+    try {
+      mediaSession.setPositionState({
+        duration: details.duration,
+        playbackRate: playbackState === "playing" ? 1 : 0,
+        position: clampedPos,
+      });
+    } catch (_) {}
+  }
+
+  if (handlers && typeof mediaSession.setActionHandler === "function") {
+    for (const action of MEDIA_SESSION_ACTIONS) {
+      const fn = typeof handlers[action] === "function" ? handlers[action] : null;
+      try {
+        mediaSession.setActionHandler(action, fn);
+      } catch (_) {}
+    }
+  }
+  return true;
+}
+
+function clearMediaSession(mediaSession) {
+  if (!mediaSession) return;
+  try {
+    mediaSession.playbackState = "none";
+  } catch (_) {}
+  try {
+    mediaSession.metadata = null;
+  } catch (_) {}
+  if (typeof mediaSession.setActionHandler === "function") {
+    for (const action of MEDIA_SESSION_ACTIONS) {
+      try {
+        mediaSession.setActionHandler(action, null);
+      } catch (_) {}
+    }
+  }
+}
+
 export {
   MaSendspinPlayer,
   parseBinaryHeader,
@@ -563,4 +674,6 @@ export {
   formatPlatformLabel,
   buildDefaultDeviceName,
   resolveDeviceName,
+  syncMediaSession,
+  clearMediaSession,
 };

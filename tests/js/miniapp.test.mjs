@@ -9,6 +9,7 @@ import {
   createPartyTokenBucket,
   getTransferablePlayers,
   isPlayerAvailable,
+  parseBoolPref,
   parseHashConfig,
   resolvePartyUiMode,
   shouldActivateMaPartyUi,
@@ -20,10 +21,12 @@ import {
   buildClientHello,
   buildClientState,
   buildDefaultDeviceName,
+  clearMediaSession,
   decodePcm16LeToChannels,
   formatPlatformLabel,
   parseBinaryHeader,
   resolveDeviceName,
+  syncMediaSession,
 } from "../../provider/miniapp/sendspin.js";
 import {
   DirectWsAdapter,
@@ -860,4 +863,220 @@ test("Party Mode visual UI covers both guest backends and distinct DOM/CSS rules
   const js = readFileSync(resolve(MINIAPP_DIR, "app.js"), "utf8");
   assert.ok(js.includes('"telegram/party/add_to_queue"'));
   assert.ok(js.includes('"telegram/party/boost_queue_item"'));
+});
+
+test("parseBoolPref handles persisted boolean preferences safely", () => {
+  assert.equal(parseBoolPref("1"), true);
+  assert.equal(parseBoolPref("true"), true);
+  assert.equal(parseBoolPref("0"), false);
+  assert.equal(parseBoolPref("false"), false);
+  assert.equal(parseBoolPref("", false), false);
+  assert.equal(parseBoolPref("", true), true);
+  assert.equal(parseBoolPref(null, true), true);
+  assert.equal(parseBoolPref("unexpected", false), false);
+});
+
+test("MaSendspinPlayer keeps background audio when pauseInBackground is false and handles OS interruption", async () => {
+  const createdSources = [];
+  const stoppedSources = [];
+  let createdCtx = null;
+
+  class FakeAudioContext {
+    constructor() {
+      this.state = "running";
+      this.currentTime = 0;
+      this.destination = {};
+      this.onstatechange = null;
+      this.suspendCalls = 0;
+      this.resumeCalls = 0;
+      this.failResume = false;
+      createdCtx = this;
+    }
+    createGain() {
+      return {
+        connect: () => {},
+        gain: { setValueAtTime: () => {} },
+      };
+    }
+    createBuffer(ch, frames, rate) {
+      return { duration: frames / rate, copyToChannel: () => {} };
+    }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        onended: null,
+        connect: () => {},
+        start: () => {},
+        stop: () => stoppedSources.push(src),
+        disconnect: () => {},
+      };
+      createdSources.push(src);
+      return src;
+    }
+    async suspend() {
+      this.suspendCalls += 1;
+      this.state = "suspended";
+    }
+    async resume() {
+      this.resumeCalls += 1;
+      if (this.failResume) {
+        throw new Error("gesture required");
+      }
+      this.state = "running";
+    }
+    async close() {
+      this.state = "closed";
+    }
+  }
+
+  let createdWs = null;
+  const FakeSendspinWs = createFakeWsClass({
+    onInstance: (ws) => {
+      createdWs = ws;
+      const origSend = ws.send.bind(ws);
+      ws.send = (raw) => {
+        origSend(raw);
+        if (JSON.parse(raw).type === "auth") {
+          queueMicrotask(() => ws.onmessage({ data: JSON.stringify({ type: "auth_ok" }) }));
+        }
+      };
+    },
+  });
+
+  let resumePromptCount = 0;
+  const player = new MaSendspinPlayer({
+    clientId: "ma-tg-bg1234",
+    pauseInBackground: false,
+    WebSocketClass: FakeSendspinWs,
+    AudioContextClass: FakeAudioContext,
+    onResumeNeeded: () => {
+      resumePromptCount += 1;
+    },
+  });
+
+  const startPromise = player.start({
+    mode: "direct",
+    wsUrl: "wss://ma.example.com/sendspin",
+    token: "jwt",
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  await createdWs.onmessage({ data: JSON.stringify({ type: "server/hello", payload: {} }) });
+  await startPromise;
+  await createdWs.onmessage({
+    data: JSON.stringify({
+      type: "stream/start",
+      payload: { player: { codec: "pcm", sample_rate: 48000, channels: 2, bit_depth: 16 } },
+    }),
+  });
+
+  const frameBuf = new ArrayBuffer(9 + 8);
+  new DataView(frameBuf).setUint8(0, 4);
+  player._handleBinaryFrame(frameBuf);
+  assert.equal(createdSources.length, 1);
+
+  const countUnavailable = () =>
+    createdWs.sent.filter((m) => m.type === "client/state" && m.payload.available === false).length;
+
+  // With pauseInBackground = false, going to background keeps streaming
+  player.handleVisibilityChange(false);
+  assert.equal(stoppedSources.length, 0);
+  assert.equal(createdCtx.suspendCalls, 0);
+  assert.equal(countUnavailable(), 0);
+  assert.equal(player.status, "streaming");
+
+  // Seamless return while AudioContext is still running
+  player.handleVisibilityChange(true);
+  assert.equal(createdCtx.resumeCalls, 0);
+  assert.equal(player.status, "streaming");
+
+  // OS-initiated interruption (e.g. iOS lock screen) reports unavailable & pauses
+  createdCtx.state = "interrupted";
+  createdCtx.onstatechange();
+  assert.equal(stoppedSources.length, 1);
+  assert.equal(countUnavailable(), 1);
+  assert.equal(player.status, "paused");
+
+  // Returning to foreground resumes AudioContext and restores streaming
+  player.handleVisibilityChange(true);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(createdCtx.resumeCalls, 1);
+  assert.equal(player.status, "streaming");
+  const availTrueCount = createdWs.sent.filter(
+    (m) => m.type === "client/state" && m.payload.available === true
+  ).length;
+  assert.ok(availTrueCount >= 2);
+
+  // If resume() fails, player stays paused/unavailable and notifies onResumeNeeded
+  createdCtx.state = "suspended";
+  createdCtx.onstatechange();
+  createdCtx.failResume = true;
+  player.handleVisibilityChange(true);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(resumePromptCount, 1);
+  assert.equal(player.status, "paused");
+
+  // Dynamic toggle back to foreground-only pauses immediately on background
+  player.setPauseInBackground(true);
+  createdCtx.state = "running";
+  player.handleVisibilityChange(false);
+  assert.equal(createdCtx.suspendCalls, 1);
+
+  player.stop();
+});
+
+test("syncMediaSession and clearMediaSession manage metadata, position, and action handlers", () => {
+  class FakeMediaMetadata {
+    constructor(init) {
+      Object.assign(this, init);
+    }
+  }
+  const registered = new Map();
+  let lastPosition = null;
+  const mediaSession = {
+    metadata: null,
+    playbackState: "none",
+    setPositionState: (pos) => {
+      lastPosition = pos;
+    },
+    setActionHandler: (action, fn) => {
+      if (action === "stop") {
+        throw new TypeError("Unsupported action");
+      }
+      registered.set(action, fn);
+    },
+  };
+
+  const playFn = () => {};
+  const pauseFn = () => {};
+  const ok = syncMediaSession(
+    mediaSession,
+    FakeMediaMetadata,
+    {
+      title: "Midnight City",
+      artist: "M83",
+      album: "Hurry Up",
+      artworkUrl: "https://ma.example.com/art.jpg",
+      playbackState: "playing",
+      duration: 243,
+      position: 500,
+    },
+    { play: playFn, pause: pauseFn, nexttrack: () => {}, previoustrack: () => {}, stop: () => {} }
+  );
+
+  assert.equal(ok, true);
+  assert.equal(mediaSession.playbackState, "playing");
+  assert.equal(mediaSession.metadata.title, "Midnight City");
+  assert.equal(mediaSession.metadata.artist, "M83");
+  assert.deepEqual(mediaSession.metadata.artwork, [{ src: "https://ma.example.com/art.jpg" }]);
+  assert.deepEqual(lastPosition, { duration: 243, playbackRate: 1, position: 243 });
+  assert.equal(registered.get("play"), playFn);
+  assert.equal(registered.get("pause"), pauseFn);
+
+  clearMediaSession(mediaSession);
+  assert.equal(mediaSession.playbackState, "none");
+  assert.equal(mediaSession.metadata, null);
+  assert.equal(registered.get("play"), null);
+  assert.equal(registered.get("pause"), null);
+
+  assert.equal(syncMediaSession(null, FakeMediaMetadata, {}, {}), false);
 });

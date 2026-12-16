@@ -14,6 +14,7 @@ from .constants import (
     CONF_MINIAPP_URL,
     CONF_MOUNT_PATH,
     CONF_POLL_TIMEOUT,
+    CONF_REMOTE_MINIAPP_URL,
     CONNECTION_MODE_AUTO,
     CONNECTION_MODES,
     DEFAULT_MOUNT_PATH,
@@ -47,6 +48,15 @@ def build_config_entries() -> tuple[ConfigEntry, ...]:
         ),
         ConfigEntry(
             key=CONF_MINIAPP_URL,
+            type=ConfigEntryType.STRING,
+            label=None,
+            description=None,
+            default_value="",
+            required=False,
+            category="miniapp",
+        ),
+        ConfigEntry(
+            key=CONF_REMOTE_MINIAPP_URL,
             type=ConfigEntryType.STRING,
             label=None,
             description=None,

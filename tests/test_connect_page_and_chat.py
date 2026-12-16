@@ -18,9 +18,11 @@ from provider.constants import (
     CONF_BOT_TOKEN,
     CONF_CONNECTION_MODE,
     CONF_MINIAPP_URL,
+    CONF_REMOTE_MINIAPP_URL,
     CONNECTION_MODE_AUTO,
     CONNECTION_MODE_DIRECT_HTTPS,
     CONNECTION_MODE_REMOTE_ACCESS,
+    DEFAULT_HOSTED_MINIAPP_URL,
     diagnose_publish_ip,
     remove_allowed_user_id,
 )
@@ -179,6 +181,7 @@ async def test_invite_onboarding_single_use(mock_mass: MagicMock) -> None:
                 CONF_ALLOWED_USER_IDS: "42",
                 CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
                 CONF_MINIAPP_URL: "",
+                CONF_REMOTE_MINIAPP_URL: DEFAULT_HOSTED_MINIAPP_URL,
             }
         ),
     )

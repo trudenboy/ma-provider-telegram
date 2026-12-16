@@ -17,6 +17,7 @@ CONF_BOT_TOKEN = "bot_token"  # noqa: S105
 CONF_ALLOWED_USER_IDS = "allowed_user_ids"
 CONF_CONNECTION_MODE = "connection_mode"
 CONF_MINIAPP_URL = "miniapp_url"
+CONF_REMOTE_MINIAPP_URL = "remote_miniapp_url"
 CONF_MOUNT_PATH = "mount_path"
 CONF_ENABLE_WIDGETS = "enable_widgets"
 CONF_ENABLE_PARTY_MODE = "enable_party_mode"
@@ -42,6 +43,8 @@ PAIRING_TIMEOUT_SECONDS = 120.0
 INVITE_START_PREFIX = "invite_"
 INVITE_TTL_SECONDS = 600.0
 PARTY_START_PREFIX = "party_"
+MINIAPP_USERNAME = "telegram_miniapp"
+MINIAPP_DISPLAY_NAME = "Telegram Mini App"
 MA_PARTY_GUEST_USERNAME = "party_guest"
 PARTY_GUEST_USERNAME = "telegram_party_guest"
 PARTY_GUEST_DISPLAY_NAME = "Telegram Party Guest"
@@ -163,23 +166,25 @@ def resolve_miniapp_url(
     mount_path: str,
     remote_id: str | None,
     remote_connected: bool,
-    hosted_app_url: str = DEFAULT_HOSTED_MINIAPP_URL,
+    hosted_app_url: str = "",
 ) -> tuple[str, str]:
     """
     Resolve the effective ``(connection_mode, miniapp_url)`` pair from config and runtime state.
 
     Supports ``auto``, ``remote_access``, ``direct_https``, and ``bot_only`` modes,
-    excluding Home Assistant Ingress paths that cannot open inside Telegram WebView.
+    requiring an explicit HTTPS host opt-in for ``remote_access`` and excluding
+    Home Assistant Ingress paths that cannot open inside Telegram WebView.
     """
     mode = connection_mode if connection_mode in CONNECTION_MODES else CONNECTION_MODE_AUTO
     clean_explicit = explicit_url.strip()
+    clean_hosted = hosted_app_url.strip()
     clean_external = (external_url or "").strip().rstrip("/")
     clean_mount = normalize_mount_path(mount_path)
     clean_remote = (remote_id or "").strip()
 
     remote_url = (
-        f"{hosted_app_url.rstrip('/')}/#rid={clean_remote}&mount={clean_mount}"
-        if clean_remote
+        f"{clean_hosted.rstrip('/')}/#rid={clean_remote}&mount={clean_mount}"
+        if clean_remote and is_direct_https_url(clean_hosted)
         else ""
     )
     direct_url = (

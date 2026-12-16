@@ -13,8 +13,10 @@ from provider.constants import (
     CONF_BOT_TOKEN,
     CONF_CONNECTION_MODE,
     CONF_MINIAPP_URL,
+    CONF_REMOTE_MINIAPP_URL,
     CONNECTION_MODE_AUTO,
     CONNECTION_MODE_REMOTE_ACCESS,
+    DEFAULT_HOSTED_MINIAPP_URL,
     PROVIDER_DIR,
     PROVIDER_DOMAIN,
     SETUP_PAIR_VIA_TELEGRAM,
@@ -24,6 +26,7 @@ from provider.setup_flow import (
     SETUP_DOCKER_IP_ALERT,
     SETUP_PAIRING_TIMEOUT_ALERT,
     SETUP_REMOTE_ACCESS_HINT,
+    SETUP_REMOTE_MINIAPP_URL_ALERT,
     SETUP_TOKEN_CONFIGURED_HINT,
     USERINFOBOT_URL,
     run_setup,
@@ -143,6 +146,7 @@ async def test_run_setup_one_click_pairing_happy_path(mock_mass: MagicMock) -> N
             CONF_ALLOWED_USER_IDS: "314223208",
             CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
             CONF_MINIAPP_URL: "https://ma.example.com/telegram/app",
+            CONF_REMOTE_MINIAPP_URL: "",
         },
     )
 
@@ -198,6 +202,7 @@ async def test_run_setup_pairing_timeout_falls_back_to_manual(mock_mass: MagicMo
             CONF_ALLOWED_USER_IDS: "42, 100",
             CONF_CONNECTION_MODE: CONNECTION_MODE_REMOTE_ACCESS,
             CONF_MINIAPP_URL: "",
+            CONF_REMOTE_MINIAPP_URL: "",
         },
     )
 
@@ -253,6 +258,7 @@ async def test_run_setup_reconfigure_and_validation(mock_mass: MagicMock) -> Non
             CONF_ALLOWED_USER_IDS: "42",
             CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
             CONF_MINIAPP_URL: "",
+            CONF_REMOTE_MINIAPP_URL: "",
         },
     )
 
@@ -281,4 +287,53 @@ async def test_run_setup_loads_provider_strings(mock_mass: MagicMock) -> None:
 
     mock_mass.translations.load_provider_strings.assert_awaited_once_with(
         PROVIDER_DOMAIN, str(PROVIDER_DIR)
+    )
+
+
+async def test_run_setup_prefills_and_validates_explicit_urls_in_auto_mode(
+    mock_mass: MagicMock,
+) -> None:
+    """In ``auto`` mode, setup pre-fills the detected HTTPS/Remote Mini App URL with an alert."""
+    mock_mass.webserver.external_url = None
+    mock_mass.webserver.remote_access = MagicMock(remote_id="MA-9876-ZYXW", is_connected=True)
+    session = _make_session(
+        mock_mass,
+        [
+            {CONF_BOT_TOKEN: "123:VALID", SETUP_PAIR_VIA_TELEGRAM: False},
+            {
+                CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
+                CONF_MINIAPP_URL: "",
+                CONF_REMOTE_MINIAPP_URL: "http://insecure.local/app/",
+                CONF_ALLOWED_USER_IDS: "42",
+            },
+            {
+                CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
+                CONF_MINIAPP_URL: "",
+                CONF_REMOTE_MINIAPP_URL: "https://selfhosted.example.com/tg-app/",
+                CONF_ALLOWED_USER_IDS: "42",
+            },
+        ],
+    )
+
+    with patch(
+        "provider.setup_flow.TelegramBotClient.get_me",
+        new=AsyncMock(return_value={"username": "ma_bot"}),
+    ):
+        await run_setup(session)
+
+    conn_entries, _, errors = session.recorded_forms[1]
+    assert errors is None
+    assert any(entry.key == SETUP_REMOTE_MINIAPP_URL_ALERT for entry in conn_entries)
+    remote_entry = next(entry for entry in conn_entries if entry.key == CONF_REMOTE_MINIAPP_URL)
+    assert remote_entry.default_value == DEFAULT_HOSTED_MINIAPP_URL
+    assert session.recorded_forms[2][2] is not None
+    assert CONF_REMOTE_MINIAPP_URL in session.recorded_forms[2][2]
+    session.finish.assert_awaited_once_with(
+        {CONF_BOT_TOKEN: "123:VALID"},
+        options={
+            CONF_ALLOWED_USER_IDS: "42",
+            CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
+            CONF_MINIAPP_URL: "",
+            CONF_REMOTE_MINIAPP_URL: "https://selfhosted.example.com/tg-app/",
+        },
     )

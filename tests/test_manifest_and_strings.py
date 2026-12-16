@@ -51,6 +51,7 @@ def test_strings_json_covers_all_config_entries_and_categories() -> None:
         "setup_token_configured_hint",
         "setup_pairing_timeout_alert",
         "setup_remote_access_hint",
+        "setup_remote_miniapp_url_alert",
         "setup_docker_ip_alert",
     ):
         assert config_entries[setup_key]["label"]

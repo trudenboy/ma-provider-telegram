@@ -21,11 +21,13 @@ from .constants import (
     CONF_CONNECTION_MODE,
     CONF_MINIAPP_URL,
     CONF_MOUNT_PATH,
+    CONF_REMOTE_MINIAPP_URL,
     CONNECTION_MODE_AUTO,
     CONNECTION_MODE_BOT_ONLY,
     CONNECTION_MODE_DIRECT_HTTPS,
     CONNECTION_MODE_REMOTE_ACCESS,
     CONNECTION_MODES,
+    DEFAULT_HOSTED_MINIAPP_URL,
     DEFAULT_MOUNT_PATH,
     PAIRING_START_PREFIX,
     PAIRING_TIMEOUT_SECONDS,
@@ -34,8 +36,8 @@ from .constants import (
     ensure_provider_strings_loaded,
     is_direct_https_url,
     merge_allowed_user_ids,
+    normalize_mount_path,
     parse_allowed_user_ids,
-    resolve_miniapp_url,
 )
 
 if TYPE_CHECKING:
@@ -45,6 +47,7 @@ if TYPE_CHECKING:
 SETUP_TOKEN_CONFIGURED_HINT = "setup_token_configured_hint"  # noqa: S105
 SETUP_PAIRING_TIMEOUT_ALERT = "setup_pairing_timeout_alert"
 SETUP_REMOTE_ACCESS_HINT = "setup_remote_access_hint"
+SETUP_REMOTE_MINIAPP_URL_ALERT = "setup_remote_miniapp_url_alert"
 SETUP_DOCKER_IP_ALERT = "setup_docker_ip_alert"
 
 BOTFATHER_URL = "https://t.me/BotFather"
@@ -60,8 +63,11 @@ async def run_setup(session: SetupSession) -> None:
         existing_allowed,
         existing_mode,
         existing_miniapp,
+        existing_remote_miniapp,
         existing_mount,
         existing_encrypted_token,
+        has_saved_miniapp,
+        has_saved_remote_miniapp,
     ) = _load_existing_state(session)
     has_existing_token = bool(existing_encrypted_token)
 
@@ -89,11 +95,14 @@ async def run_setup(session: SetupSession) -> None:
         except StepExpiredError:
             pairing_timed_out = True
 
-    final_allowed, final_mode, final_miniapp = await _step_connection(
+    final_allowed, final_mode, final_miniapp, final_remote_miniapp = await _step_connection(
         session,
         existing_allowed=existing_allowed,
         existing_mode=existing_mode,
         existing_miniapp=existing_miniapp,
+        existing_remote_miniapp=existing_remote_miniapp,
+        has_saved_miniapp=has_saved_miniapp,
+        has_saved_remote_miniapp=has_saved_remote_miniapp,
         existing_mount=existing_mount,
         pairing_timed_out=pairing_timed_out,
     )
@@ -104,6 +113,7 @@ async def run_setup(session: SetupSession) -> None:
             CONF_ALLOWED_USER_IDS: final_allowed,
             CONF_CONNECTION_MODE: final_mode,
             CONF_MINIAPP_URL: final_miniapp,
+            CONF_REMOTE_MINIAPP_URL: final_remote_miniapp,
         },
     )
 
@@ -192,24 +202,43 @@ async def _step_connection(
     existing_allowed: str,
     existing_mode: str,
     existing_miniapp: str,
+    existing_remote_miniapp: str,
+    has_saved_miniapp: bool,
+    has_saved_remote_miniapp: bool,
     existing_mount: str,
     pairing_timed_out: bool,
-) -> tuple[str, str, str]:
-    """Show auto-detected endpoint summary, contextual alerts, and confirm connection."""
+) -> tuple[str, str, str, str]:
+    """Show auto-detected endpoint summary, editable Mini App URLs, and contextual alerts."""
     errors: dict[str, str] | None = None
     mode = existing_mode
-    miniapp_url = existing_miniapp
     allowed_ids = existing_allowed
-    summary, detected_mode, publish_ip, publish_ip_ok = _detect_connection_state(
+    (
+        summary,
+        detected_mode,
+        detected_direct_url,
+        detected_remote_url,
+        publish_ip,
+        publish_ip_ok,
+    ) = _detect_connection_state(
         session.mass,
         mount_path=existing_mount,
         explicit_url=existing_miniapp,
+        remote_hosted_url=existing_remote_miniapp,
+    )
+    miniapp_url = (
+        existing_miniapp if has_saved_miniapp else (existing_miniapp or detected_direct_url)
+    )
+    remote_miniapp_url = (
+        existing_remote_miniapp
+        if has_saved_remote_miniapp
+        else (existing_remote_miniapp or detected_remote_url)
     )
 
     while True:
         entries = _build_connection_entries(
             mode=mode,
             miniapp_url=miniapp_url,
+            remote_miniapp_url=remote_miniapp_url,
             allowed_ids=allowed_ids,
             detected_mode=detected_mode,
             pairing_timed_out=pairing_timed_out,
@@ -229,6 +258,8 @@ async def _step_connection(
             mode = raw_mode
         raw_miniapp = answers.get(CONF_MINIAPP_URL)
         miniapp_url = raw_miniapp.strip() if isinstance(raw_miniapp, str) else ""
+        raw_remote = answers.get(CONF_REMOTE_MINIAPP_URL)
+        remote_miniapp_url = raw_remote.strip() if isinstance(raw_remote, str) else ""
         raw_allowed = answers.get(CONF_ALLOWED_USER_IDS)
         allowed_ids = raw_allowed.strip() if isinstance(raw_allowed, str) else ""
 
@@ -246,13 +277,22 @@ async def _step_connection(
             }
             continue
 
-        return allowed_ids, mode, miniapp_url
+        if remote_miniapp_url and not is_direct_https_url(remote_miniapp_url):
+            errors = {
+                CONF_REMOTE_MINIAPP_URL: (
+                    "Remote Access Mini App URL must start with https:// and cannot use Home Assistant Ingress"
+                )
+            }
+            continue
+
+        return allowed_ids, mode, miniapp_url, remote_miniapp_url
 
 
 def _build_connection_entries(
     *,
     mode: str,
     miniapp_url: str,
+    remote_miniapp_url: str,
     allowed_ids: str,
     detected_mode: str,
     pairing_timed_out: bool,
@@ -281,6 +321,18 @@ def _build_connection_entries(
                 label=None,
                 description=None,
                 help_link=DOCS_CONFIG_URL,
+                required=False,
+                category="miniapp",
+            )
+        )
+    if CONNECTION_MODE_REMOTE_ACCESS in {detected_mode, mode}:
+        entries.append(
+            ConfigEntry(
+                key=SETUP_REMOTE_MINIAPP_URL_ALERT,
+                type=ConfigEntryType.ALERT,
+                label=None,
+                description=None,
+                help_link=DOCS_MINIAPP_URL,
                 required=False,
                 category="miniapp",
             )
@@ -317,6 +369,16 @@ def _build_connection_entries(
                 label=None,
                 description=None,
                 default_value=miniapp_url,
+                help_link=DOCS_MINIAPP_URL,
+                required=False,
+                category="miniapp",
+            ),
+            ConfigEntry(
+                key=CONF_REMOTE_MINIAPP_URL,
+                type=ConfigEntryType.STRING,
+                label=None,
+                description=None,
+                default_value=remote_miniapp_url,
                 help_link=DOCS_MINIAPP_URL,
                 required=False,
                 category="miniapp",
@@ -392,7 +454,8 @@ def _detect_connection_state(
     *,
     mount_path: str,
     explicit_url: str,
-) -> tuple[str, str, str | None, bool]:
+    remote_hosted_url: str,
+) -> tuple[str, str, str, str, str | None, bool]:
     """Inspect MA URLs, Remote Access, and LAN streamserver IP for the setup UI."""
     webserver = getattr(mass, "webserver", None)
     raw_external = getattr(webserver, "external_url", None)
@@ -403,23 +466,6 @@ def _detect_connection_state(
     raw_connected = getattr(remote_access, "is_connected", False)
     remote_connected = raw_connected if isinstance(raw_connected, bool) else False
 
-    mode, url = resolve_miniapp_url(
-        connection_mode=CONNECTION_MODE_AUTO,
-        explicit_url=explicit_url,
-        external_url=external_url,
-        mount_path=mount_path,
-        remote_id=remote_id,
-        remote_connected=remote_connected,
-    )
-    if mode == CONNECTION_MODE_DIRECT_HTTPS and url:
-        summary = f"Direct HTTPS ({url})"
-    elif mode == CONNECTION_MODE_REMOTE_ACCESS and remote_id:
-        summary = f"Zero-Config WebRTC (Remote ID {remote_id})"
-    elif mode == CONNECTION_MODE_BOT_ONLY and remote_id and not remote_connected:
-        summary = "Bot-only (enable Remote Access in MA Network settings for zero-config Mini App)"
-    else:
-        summary = "Bot-only (no external HTTPS URL or active Remote Access detected)"
-
     streams = getattr(mass, "streams", None)
     raw_publish_ip = getattr(streams, "publish_ip", None)
     publish_ip = (
@@ -428,25 +474,68 @@ def _detect_connection_state(
         else None
     )
     publish_ip_ok = diagnose_publish_ip(publish_ip)[0] if publish_ip else True
-    return summary, mode, publish_ip, publish_ip_ok
+
+    clean_explicit = explicit_url.strip()
+    clean_external = (external_url or "").strip().rstrip("/")
+    clean_mount = normalize_mount_path(mount_path)
+    if is_direct_https_url(clean_explicit):
+        return (
+            f"Direct HTTPS ({clean_explicit})",
+            CONNECTION_MODE_DIRECT_HTTPS,
+            clean_explicit,
+            "",
+            publish_ip,
+            publish_ip_ok,
+        )
+    if is_direct_https_url(clean_external):
+        direct_url = f"{clean_external}{clean_mount}/app"
+        return (
+            f"Direct HTTPS ({direct_url})",
+            CONNECTION_MODE_DIRECT_HTTPS,
+            direct_url,
+            "",
+            publish_ip,
+            publish_ip_ok,
+        )
+    if remote_id and remote_connected:
+        suggested_host = remote_hosted_url.strip() or DEFAULT_HOSTED_MINIAPP_URL
+        return (
+            f"Zero-Config WebRTC ({suggested_host} · Remote ID {remote_id})",
+            CONNECTION_MODE_REMOTE_ACCESS,
+            "",
+            suggested_host,
+            publish_ip,
+            publish_ip_ok,
+        )
+
+    if remote_id and not remote_connected:
+        summary = "Bot-only (enable Remote Access in MA Network settings for zero-config Mini App)"
+    else:
+        summary = "Bot-only (no external HTTPS URL or active Remote Access detected)"
+    return summary, CONNECTION_MODE_BOT_ONLY, "", "", publish_ip, publish_ip_ok
 
 
-def _load_existing_state(session: SetupSession) -> tuple[str, str, str, str, str | None]:
+def _load_existing_state(
+    session: SetupSession,
+) -> tuple[str, str, str, str, str, str | None, bool, bool]:
     """Load stored values when reconfiguring an existing provider instance."""
     instance_id = session.context.instance_id
     if not instance_id:
-        return "", CONNECTION_MODE_AUTO, "", DEFAULT_MOUNT_PATH, None
+        return "", CONNECTION_MODE_AUTO, "", "", DEFAULT_MOUNT_PATH, None, False, False
 
     raw_conf: Any = session.mass.config.get(f"{CONF_PROVIDERS}/{instance_id}")
     if not isinstance(raw_conf, dict):
-        return "", CONNECTION_MODE_AUTO, "", DEFAULT_MOUNT_PATH, None
+        return "", CONNECTION_MODE_AUTO, "", "", DEFAULT_MOUNT_PATH, None, False, False
 
     values = raw_conf.get("values")
     setup_data = raw_conf.get("setup_data")
     allowed = ""
     mode = CONNECTION_MODE_AUTO
     miniapp = ""
+    remote_miniapp = ""
     mount = DEFAULT_MOUNT_PATH
+    has_saved_miniapp = False
+    has_saved_remote_miniapp = False
     if isinstance(values, dict):
         raw_allowed = values.get(CONF_ALLOWED_USER_IDS)
         if isinstance(raw_allowed, str):
@@ -454,9 +543,16 @@ def _load_existing_state(session: SetupSession) -> tuple[str, str, str, str, str
         raw_mode = values.get(CONF_CONNECTION_MODE)
         if isinstance(raw_mode, str) and raw_mode in CONNECTION_MODES:
             mode = raw_mode
-        raw_miniapp = values.get(CONF_MINIAPP_URL)
-        if isinstance(raw_miniapp, str):
-            miniapp = raw_miniapp
+        if CONF_MINIAPP_URL in values:
+            has_saved_miniapp = True
+            raw_miniapp = values.get(CONF_MINIAPP_URL)
+            if isinstance(raw_miniapp, str):
+                miniapp = raw_miniapp
+        if CONF_REMOTE_MINIAPP_URL in values:
+            has_saved_remote_miniapp = True
+            raw_remote = values.get(CONF_REMOTE_MINIAPP_URL)
+            if isinstance(raw_remote, str):
+                remote_miniapp = raw_remote
         raw_mount = values.get(CONF_MOUNT_PATH)
         if isinstance(raw_mount, str) and raw_mount.strip():
             mount = raw_mount
@@ -467,4 +563,13 @@ def _load_existing_state(session: SetupSession) -> tuple[str, str, str, str, str
         if isinstance(raw_token, str) and raw_token:
             encrypted_token = raw_token
 
-    return allowed, mode, miniapp, mount, encrypted_token
+    return (
+        allowed,
+        mode,
+        miniapp,
+        remote_miniapp,
+        mount,
+        encrypted_token,
+        has_saved_miniapp,
+        has_saved_remote_miniapp,
+    )

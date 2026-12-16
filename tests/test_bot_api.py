@@ -79,9 +79,19 @@ def test_merge_allowed_user_ids_and_direct_url_helpers() -> None:
         mount_path="/telegram",
         remote_id="MA-1234-ABCD",
         remote_connected=True,
+    ) == (CONNECTION_MODE_BOT_ONLY, "")
+
+    assert resolve_miniapp_url(
+        connection_mode="auto",
+        explicit_url="",
+        external_url="https://ha.example.com/api/hassio_ingress/xyz",
+        mount_path="/telegram",
+        remote_id="MA-1234-ABCD",
+        remote_connected=True,
+        hosted_app_url="https://custom.example.com/app/",
     ) == (
         CONNECTION_MODE_REMOTE_ACCESS,
-        "https://trudenboy.github.io/ma-provider-telegram/app/#rid=MA-1234-ABCD&mount=/telegram",
+        "https://custom.example.com/app/#rid=MA-1234-ABCD&mount=/telegram",
     )
 
     assert resolve_miniapp_url(

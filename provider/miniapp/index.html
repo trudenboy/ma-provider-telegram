@@ -40,6 +40,15 @@
       </header>
       <div class="sendspin-banner" id="sendspinBanner" hidden>
         <span id="sendspinStatusText">Listening here · foreground audio</span>
+        <button
+          type="button"
+          class="sendspin-bg-pill"
+          id="btnToggleBgAudio"
+          aria-pressed="false"
+          title="Allow background playback (experimental)"
+        >
+          BG: Off
+        </button>
       </div>
       <div class="party-banner" id="partyBanner" hidden>
         <div class="party-banner-info">
@@ -249,6 +258,13 @@
           />
           <button type="button" class="text-btn" id="btnSaveDeviceName">Save</button>
         </div>
+        <label class="device-toggle-row" id="bgAudioRow" hidden>
+          <span class="device-toggle-text">
+            <span class="device-toggle-title">Keep audio in background</span>
+            <span class="device-toggle-hint">Experimental · depends on OS &amp; Telegram</span>
+          </span>
+          <input type="checkbox" id="bgAudioToggle" class="toggle-switch" />
+        </label>
         <div class="list-container" id="playerList"></div>
       </div>
     </div>

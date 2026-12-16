@@ -2,7 +2,7 @@
   "type": "plugin",
   "domain": "telegram",
   "name": "Telegram",
-  "description": "Control Music Assistant from Telegram via a long-polling bot, Bot API 10.4 live HTML Widgets, Party Mode guest access, and a Mini App remote with in-app Sendspin audio (Direct HTTPS or MA Remote Access WebRTC).",
+  "description": "Control Music Assistant from Telegram via a long-polling bot, Bot API 10.4 live HTML Widgets, Party Mode guest access, and a Mini App remote with in-app Sendspin audio (scoped non-admin user access over Direct HTTPS or user-confirmed WebRTC Remote Access).",
   "codeowners": ["@trudenboy"],
   "stage": "stable",
   "requirements": [],

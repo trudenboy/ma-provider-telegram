@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
+from music_assistant_models.auth import User, UserRole
 from music_assistant_models.errors import SetupFailedError
 
 from provider import setup as provider_setup
@@ -20,8 +21,12 @@ from provider.constants import (
     CONF_CONNECTION_MODE,
     CONF_MINIAPP_URL,
     CONF_MOUNT_PATH,
+    CONF_REMOTE_MINIAPP_URL,
     CONNECTION_MODE_AUTO,
+    DEFAULT_HOSTED_MINIAPP_URL,
     HEADER_TELEGRAM_INIT_DATA,
+    MINIAPP_DISPLAY_NAME,
+    MINIAPP_USERNAME,
 )
 
 from .conftest import build_aiohttp_app, make_manifest, make_provider_config
@@ -319,11 +324,11 @@ async def test_miniapp_static_assets_and_auth_route(
         await provider.unload()
 
 
-async def test_auto_mode_uses_remote_access_when_connected(
+async def test_auto_mode_requires_explicit_remote_url_and_uses_opt_in(
     mock_mass: MagicMock,
     fake_webserver: FakeWebserver,
 ) -> None:
-    """When ``external_url`` is absent, ``auto`` mode falls back to active WebRTC Remote ID."""
+    """``auto`` mode avoids external GitHub Pages without opt-in and uses WebRTC once confirmed."""
     fake_webserver.external_url = None
     fake_webserver.remote_access = MagicMock(remote_id="MA-9876-ZYXW", is_connected=True)
     provider = await provider_setup(
@@ -335,6 +340,7 @@ async def test_auto_mode_uses_remote_access_when_connected(
                 CONF_ALLOWED_USER_IDS: "42",
                 CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
                 CONF_MINIAPP_URL: "",
+                CONF_REMOTE_MINIAPP_URL: "",
             }
         ),
     )
@@ -361,6 +367,12 @@ async def test_auto_mode_uses_remote_access_when_connected(
         ) as set_menu_mock,
     ):
         await provider.handle_async_init()
+        set_menu_mock.assert_awaited_once_with(menu_button={"type": "commands"})
+
+        # After user explicitly sets remote_miniapp_url, auto mode uses WebRTC Remote Access.
+        provider.config.values[CONF_REMOTE_MINIAPP_URL].value = DEFAULT_HOSTED_MINIAPP_URL
+        set_menu_mock.reset_mock()
+        await provider.sync_bot_profile()
         set_menu_mock.assert_awaited_once_with(
             menu_button={
                 "type": "web_app",
@@ -377,5 +389,59 @@ async def test_auto_mode_uses_remote_access_when_connected(
         assert (
             send_mock.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["web_app"]["url"]
             == "https://trudenboy.github.io/ma-provider-telegram/app/#rid=MA-9876-ZYXW&mount=/telegram"
+        )
+        await provider.unload()
+
+
+async def test_handle_async_init_provisions_miniapp_user(
+    mock_mass: MagicMock,
+    fake_webserver: FakeWebserver,
+) -> None:
+    """``handle_async_init`` proactively provisions ``telegram_miniapp`` via ``webserver.auth``."""
+    miniapp_user = User(
+        user_id="u_tg_app",
+        username=MINIAPP_USERNAME,
+        role=UserRole.USER,
+        enabled=True,
+        display_name=MINIAPP_DISPLAY_NAME,
+    )
+    fake_webserver.auth = MagicMock()
+    fake_webserver.auth.get_user_by_username = AsyncMock(return_value=None)
+    fake_webserver.auth.create_user = AsyncMock(return_value=miniapp_user)
+
+    provider = await provider_setup(
+        mock_mass,
+        make_manifest(),
+        make_provider_config({CONF_BOT_TOKEN: "123:ABC", CONF_ALLOWED_USER_IDS: "42"}),
+    )
+
+    async def fake_get_updates(**_kwargs: Any) -> list[dict[str, Any]]:
+        await asyncio.sleep(0.05)
+        return []
+
+    with (
+        patch(
+            "provider.provider.TelegramBotClient.get_me",
+            new=AsyncMock(return_value={"username": "ma_bot"}),
+        ),
+        patch("provider.provider.TelegramBotClient.get_updates", side_effect=fake_get_updates),
+        patch(
+            "provider.provider.TelegramBotClient.set_my_commands",
+            new=AsyncMock(return_value=True),
+        ),
+        patch(
+            "provider.provider.TelegramBotClient.set_chat_menu_button",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        await provider.handle_async_init()
+        fake_webserver.auth.get_user_by_username.assert_awaited_once_with(
+            MINIAPP_USERNAME,
+            include_disabled=True,
+        )
+        fake_webserver.auth.create_user.assert_awaited_once_with(
+            username=MINIAPP_USERNAME,
+            role=UserRole.USER,
+            display_name=MINIAPP_DISPLAY_NAME,
         )
         await provider.unload()

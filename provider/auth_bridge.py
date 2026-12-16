@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 from contextlib import contextmanager
@@ -18,6 +19,7 @@ from music_assistant.controllers.webserver.helpers.auth_middleware import (
 )
 
 from .bot_api import validate_webapp_init_data
+from .constants import MINIAPP_DISPLAY_NAME, MINIAPP_USERNAME
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -47,11 +49,11 @@ async def exchange_init_data_for_token(
     allowed_user_ids: frozenset[int],
 ) -> dict[str, Any]:
     """
-    Validate Telegram WebApp ``initData`` and mint a Music Assistant access token.
+    Validate Telegram WebApp ``initData`` and mint a non-admin Music Assistant JWT.
 
-    Enforces ``allowed_user_ids`` fail-closed before resolving an enabled MA
-    user (preferring ``ADMIN``, falling back to ``USER``), revoking stale
-    prior tokens for that Telegram user ID, and issuing a fresh short-lived JWT.
+    Enforces ``allowed_user_ids`` fail-closed before resolving the dedicated
+    ``telegram_miniapp`` account (``UserRole.USER``), revoking stale tokens for
+    that Telegram user ID, and issuing a fresh short-lived JWT.
     """
     try:
         fields = validate_webapp_init_data(init_data, bot_token)
@@ -62,13 +64,10 @@ async def exchange_init_data_for_token(
     if not allowed_user_ids or tg_user_id not in allowed_user_ids:
         raise TelegramAuthError(403, "Telegram user is not authorized")
 
-    users = await mass.webserver.auth.list_users()
-    target_user = _pick_target_user(users)
-    if target_user is None:
-        raise TelegramAuthError(503, "No enabled Music Assistant user available")
-
+    target_user = await _get_or_create_miniapp_user(mass)
     token_name = f"Telegram Mini App ({tg_user_id})"
     await _revoke_prior_tokens(mass, target_user, token_name)
+    await _revoke_legacy_admin_tokens(mass, token_name)
     token = await mass.webserver.auth.create_token(
         target_user,
         name=token_name,
@@ -116,6 +115,47 @@ async def exchange_join_code_for_token(
     }
 
 
+async def ensure_miniapp_user_provisioned(mass: MusicAssistant) -> User | None:
+    """
+    Ensure the dedicated non-admin ``telegram_miniapp`` account exists in Music Assistant.
+
+    :param mass: Active Music Assistant instance.
+    :return: Existing or newly created ``User``, or ``None`` if auth is unavailable or failed.
+    """
+    webserver = getattr(mass, "webserver", None)
+    auth = getattr(webserver, "auth", None)
+    if (
+        auth is None
+        or not callable(getattr(auth, "get_user_by_username", None))
+        or not callable(getattr(auth, "create_user", None))
+    ):
+        return None
+
+    existing: User | None = await auth.get_user_by_username(
+        MINIAPP_USERNAME,
+        include_disabled=True,
+    )
+    if existing is not None:
+        if existing.role == UserRole.ADMIN:
+            LOGGER.warning(
+                "Account '%s' has ADMIN role; Mini App sign-in will remain blocked "
+                "until its role is changed to USER",
+                MINIAPP_USERNAME,
+            )
+        return existing
+
+    try:
+        created = await _create_miniapp_user(auth)
+    except (InvalidDataError, RuntimeError, ValueError) as err:
+        LOGGER.warning("Failed to provision Telegram Mini App user '%s': %s", MINIAPP_USERNAME, err)
+        return None
+    LOGGER.info(
+        "Provisioned non-admin Music Assistant user '%s' for Telegram Mini App",
+        MINIAPP_USERNAME,
+    )
+    return created
+
+
 def _extract_telegram_user_id(fields: dict[str, str]) -> int:
     """Parse the numeric Telegram user ID from validated ``initData`` fields."""
     raw_user = fields.get("user")
@@ -133,14 +173,54 @@ def _extract_telegram_user_id(fields: dict[str, str]) -> int:
     return user_id
 
 
-def _pick_target_user(users: list[User]) -> User | None:
-    """Select an enabled Music Assistant user, preferring ADMIN over USER."""
-    enabled = [user for user in users if user.enabled]
-    for role in (UserRole.ADMIN, UserRole.USER):
-        for user in enabled:
-            if user.role == role:
-                return user
-    return None
+async def _create_miniapp_user(auth: Any) -> User:
+    """Create the dedicated non-admin Mini App account with ``USER`` role."""
+    created: User = await auth.create_user(
+        username=MINIAPP_USERNAME,
+        role=UserRole.USER,
+        display_name=MINIAPP_DISPLAY_NAME,
+    )
+    return created
+
+
+async def _get_or_create_miniapp_user(mass: MusicAssistant) -> User:
+    """Resolve the dedicated non-admin Mini App account, creating it with ``USER`` role if absent."""
+    auth = mass.webserver.auth
+    user: User | None = await auth.get_user_by_username(MINIAPP_USERNAME, include_disabled=True)
+    if user is not None:
+        if user.role == UserRole.ADMIN:
+            raise TelegramAuthError(
+                403,
+                "Telegram Mini App account cannot have administrator privileges",
+            )
+        if not user.enabled:
+            raise TelegramAuthError(403, "Telegram Mini App account is disabled")
+        return user
+
+    try:
+        return await _create_miniapp_user(auth)
+    except (InvalidDataError, RuntimeError, ValueError) as err:
+        raise TelegramAuthError(
+            503,
+            f"Unable to provision Telegram Mini App user: {err}",
+        ) from err
+
+
+async def _revoke_legacy_admin_tokens(mass: MusicAssistant, token_name: str) -> None:
+    """Best-effort revocation of legacy Mini App tokens previously minted for ADMIN users."""
+    try:
+        list_users_fn = getattr(mass.webserver.auth, "list_users", None)
+        if list_users_fn is None:
+            return
+        maybe_users = list_users_fn()
+        users = await maybe_users if inspect.isawaitable(maybe_users) else maybe_users
+        if not isinstance(users, list):
+            return
+        for user in users:
+            if getattr(user, "enabled", False) and getattr(user, "role", None) == UserRole.ADMIN:
+                await _revoke_prior_tokens(mass, user, token_name)
+    except (InvalidDataError, KeyError, RuntimeError, ValueError, TypeError, AttributeError) as err:
+        LOGGER.debug("Skipping legacy admin token cleanup for %s: %s", token_name, err)
 
 
 @contextmanager
