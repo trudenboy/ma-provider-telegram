@@ -25,6 +25,7 @@ class FakeWebserver:
         self.base_url = base_url
         self.external_url: str | None = None
         self.remote_access: Any = None
+        self.auth: Any = None
         self.routes: list[tuple[str, Any, str]] = []
 
     def register_dynamic_route(
