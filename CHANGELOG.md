@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-17
+
+### Changed
+- Remote Access setup now explains what the hosted Mini App can read. Enter your own HTTPS address or explicitly agree to use the project’s GitHub Pages site. The switch starts off each time you run setup. Updating alone leaves existing settings unchanged.
+
+### Fixed
+- Setup rejects incomplete Remote Access addresses and URLs with query parameters or fragments that would interfere with the connection.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

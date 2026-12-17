@@ -2,7 +2,7 @@
 id: "0007"
 title: "Explicit consent for the hosted Telegram Mini App"
 size: S
-status: inprogress
+status: done
 priority: P1
 effort_minutes: 10
 ---
