@@ -27,7 +27,7 @@ Open an issue in [trudenboy/ma-provider-telegram/issues](https://github.com/trud
 7. Open a Pull Request targeting `dev`.
 
 :::note
-**Source of Truth:** This repository is the sole source of truth for the provider and is distributed through the [Music Assistant Community Catalog](https://github.com/music-assistant/community-catalog). Do not open provider issues or PRs against `music-assistant/server`.
+File Telegram issues and PRs in the [provider repository](https://github.com/trudenboy/ma-provider-telegram). Target `dev` and leave `VERSION` to the maintainer.
 :::
 
 ## License

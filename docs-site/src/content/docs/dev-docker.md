@@ -24,7 +24,7 @@ Open **http://localhost:8095** in your browser.
 3. Select **Telegram** (pre-loaded from `./provider/`) and follow the 3-step setup flow.
 
 :::tip
-If you test playback on physical LAN speakers from Docker and speakers stay silent, inspect `core.streams.values.publish_ip` or run **Diagnostics** on the **Telegram Connect** page. In bridge mode, Docker can advertise `172.x.x.x` instead of your host's LAN IP (see [Troubleshooting](/ma-provider-telegram/known-issues/)).
+If you test playback on physical LAN speakers from Docker and speakers stay silent, inspect `core.streams.values.publish_ip` or run **Run Self-Check** on the **Telegram Connect** page. In bridge mode, Docker can advertise `172.x.x.x` instead of your host's LAN IP (see [Troubleshooting](/ma-provider-telegram/known-issues/)).
 :::
 
 ## Container Commands
@@ -36,7 +36,6 @@ If you test playback on physical LAN speakers from Docker and speakers stay sile
 | Stop | `docker compose -f docker-compose.dev.yml down` |
 | Restart after code edits | `docker compose -f docker-compose.dev.yml restart` |
 | Follow logs | `docker compose -f docker-compose.dev.yml logs -f` |
-| Reset local MA state | `rm -rf .ma-data/` and start again |
 
 ## Updating Provider Code & Persistence
 

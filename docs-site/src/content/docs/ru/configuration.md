@@ -1,57 +1,47 @@
 ---
-title: Настройка и режимы
-description: Режимы подключения Mini App, поведение с Home Assistant Ingress, полный справочник настроек и список внешних хостов.
+title: Выбор подключения
+description: Режимы подключения, внешние сервисы и параметры Telegram.
 ---
 
-## Режимы подключения
+## Какой режим выбрать?
 
-Параметр **Режим подключения** (`connection_mode`, по умолчанию `auto`) определяет, как Telegram открывает Mini App:
+| Режим | Когда подходит |
+| --- | --- |
+| **Авто** | Сначала MA пробует прямой HTTPS, затем подключённый Remote Access с выбранным хостом. В остальных случаях доступны команды бота. |
+| **Прямой HTTPS** | Телефон открывает MA по адресу вроде `https://music.example.org/telegram/app`. Интерфейс отдаёт сам MA. |
+| **Remote Access** | Есть Remote ID, а пробрасывать порты не хочется. Для соединения по WebRTC выберите HTTPS-хост ниже. |
+| **Только чат-бот** | Нужны лишь команды в чате. MA достаточно исходящего подключения к Telegram. |
 
-1. **Авто (`auto`)** — проверяет доступные варианты по приоритету:
-   1. Задан корректный **Прямой HTTPS-адрес Mini App** (`miniapp_url`) или **External URL** в Music Assistant (`https://...`, кроме Home Assistant Ingress) → выбирается **Прямой HTTPS**.
-   2. Иначе, если в MA 2.11 включён **Remote Access** (`MA-XXXX-XXXX`) **и** пользователь подтвердил **HTTPS-хост Mini App для Remote Access** (`remote_miniapp_url`) → выбирается **Remote Access (Zero-Config)**.
-   3. Иначе → провайдер запускается в режиме **Только бот** без обращения к внешним хостам.
-2. **Remote Access (`remote_access`)** — настраивает кнопку меню и `/start` на `<remote_miniapp_url>/#rid=<Remote ID>&mount=<mount_path>`. Укажите свой HTTPS-адрес или явно разрешите загрузку с GitHub Pages.
-3. **Прямой HTTPS (`direct_https`)** — использует указанный **HTTPS URL Mini App** или `<External URL><mount_path>/app`. Подходит при наличии Nginx, Caddy, Traefik, Cloudflare Tunnel или Tailscale Funnel.
-4. **Только бот (`bot_only`)** — отключает кнопку Mini App и оставляет управление только через команды и inline-клавиатуры в чате.
+Ссылки Home Assistant Ingress требуют открытой сессии Home Assistant и для Mini App не подходят. Если используете обратный прокси, настройте маршруты приложения и поддержку WebSocket для `/ws` и `/sendspin`.
 
-:::caution
-**Home Assistant OS / HA Ingress:** встроенный WebView в Telegram не может открывать адреса Home Assistant Ingress (`/api/hassio_ingress/...`), так как для них требуются cookie авторизации Home Assistant. Функция `is_direct_https_url()` автоматически отфильтровывает такие ссылки — оставьте режим **Авто** или выберите **Remote Access**, либо настройте отдельный прямой HTTPS-адрес для Music Assistant.
+## Где разместить Mini App?
+
+Перед подключением к MA по WebRTC Telegram загружает страницу по HTTPS. Для Remote Access в мастере есть два варианта.
+
+- **Свой хостинг.** [Разместите статические файлы](/ma-provider-telegram/ru/features/mini-app/) и введите адрес каталога без параметров и фрагмента. Этот адрес имеет приоритет.
+- **Сайт проекта.** Оставьте поле адреса Remote Access пустым и включите «Я согласен на загрузку Mini App с trudenboy.github.io». Мастер сохранит адрес проекта. При повторной настройке потребуется новое согласие. Само обновление не меняет сохранённые параметры.
+
+:::caution[Выбирайте хостинг, которому доверяете]
+Коду страницы доступны данные входа Telegram `initData`, Remote ID и токен пользователя MA. При первом HTTP-запросе фрагмент адреса с Remote ID не передаётся серверу. JavaScript на странице может прочитать этот фрагмент и обновляться независимо от версии провайдера.
 :::
 
-## Справочник параметров
+## Учётные записи и сеть
 
-Таблица соответствует схеме `provider/config.py` и пошаговой настройке `provider/setup_flow.py`:
+Провайдер проверяет подпись Telegram и разрешённые ID. Обычные пользователи Mini App работают через общую учётную запись **Telegram Mini App** с ролью `USER`. В **Настройки → Пользователи** можно ограничить доступные ей колонки или отключить её. Для отключённой записи или роли администратора вход через Telegram блокируется. Гости вечеринки получают отдельный ограниченный доступ.
 
-| Параметр (`key`) | Категория | По умолчанию | Описание |
-| --- | --- | --- | --- |
-| **Bot Token** (`bot_token`) | Данные мастера | — | Секретный токен от [@BotFather](https://t.me/BotFather), хранится в зашифрованном `setup_data`. |
-| **Разрешённые ID пользователей** (`allowed_user_ids`) | Бот | `""` | Числовые Telegram ID через запятую или пробел. **Fail-closed:** при пустом списке бот игнорирует всех. |
-| **Таймаут long polling (с)** (`poll_timeout`) | Бот (доп.) | `30` | Таймаут в секундах (`5`–`50`) для запросов `getUpdates`. |
-| **Режим подключения** (`connection_mode`) | Mini App | `auto` | `auto`, `remote_access`, `direct_https` или `bot_only`. |
-| **Прямой HTTPS-адрес Mini App (опционально)** (`miniapp_url`) | Mini App | `""` | Собственный `https://...` адрес для `/telegram/app` (не должен вести на HA Ingress). Предзаполняется мастером, если External URL настроен на HTTPS. |
-| **HTTPS-хост Mini App для Remote Access (опционально)** (`remote_miniapp_url`) | Mini App | `""` | HTTPS-адрес статической копии Mini App. В мастере поле изначально пустое. Для GitHub Pages оставьте его пустым и включите согласие. [Свой хостинг](/ma-provider-telegram/ru/features/mini-app/). |
-| **Префикс веб-сервера** (`mount_path`) | Mini App (доп.) | `/telegram` | Префикс маршрутов на веб-сервере MA (`/telegram/app`, `/telegram/auth`, `/telegram/health` и др.). |
-| **HTML-виджеты «Сейчас играет» (экспериментально)** (`enable_widgets`) | Расширенные (`advanced`) | `false` | Экспериментальная функция: включает команду `/widget` (при ограничении `sendWidget` на стороне Telegram отправляет автообновляемую карточку). |
-| **Режим вечеринки (Party Mode)** (`enable_party_mode`) | Функции | `false` | Включает команду `/party`, гостевые коды и ссылки `t.me/<bot>?start=party_<code>` с ограниченной ролью `GUEST`. |
-| **Встроенный звук Sendspin в Mini App** (`enable_sendspin`) | Функции | `true` | Включает кнопку **Слушать здесь** внутри Mini App для потокового аудио Sendspin, пока окно открыто на переднем плане. |
+Бот опрашивает `api.telegram.org`. Mini App использует SDK с `telegram.org`. Для Remote Access нужны выбранный хост, `signaling.music-assistant.io` и STUN-серверы Google и Cloudflare для установления соединения WebRTC.
 
-:::tip[Управление правами Mini App]
-В **Настройки → Пользователи** (**Settings → Users**) появляется отдельный не-админский пользователь **`Telegram Mini App`** (`telegram_miniapp`, роль `USER`). Администратор сервера может задать ему **`player_filter`** (ограничить доступные в Telegram плееры) или полностью отключить доступ Mini App одним кликом без изменения настроек бота.
-:::
+## Настройки
 
-## Автосинхронизация меню и команд
-
-При запуске провайдера (и по кнопке **Синхронизировать меню и команды** на странице [Telegram Connect](/ma-provider-telegram/ru/features/telegram-connect/)) автоматически выполняются:
-
-- `setMyCommands` — регистрация `/start`, `/now`, `/players`, `/transfer`, `/search`, `/invite`, `/party`, `/status` (и `/widget`, если включён в расширенных настройках).
-- `setChatMenuButton` — установка кнопки `web_app` (если разрешён HTTPS/Remote Access адрес) или сброс в `default` для режима **Только бот**.
-
-## Сеть и внешние сервисы
-
-Провайдер не передаёт данные пользователя посторонним серверам аналитики. Взаимодействие происходит только со следующими адресами:
-
-- **`https://api.telegram.org`** — Telegram Bot API (long polling `getUpdates`, отправка сообщений, inline-кнопки, настройка команд и кнопки меню).
-- **`https://telegram.org/js/telegram-web-app.js`** — официальный клиентский SDK Telegram Mini Apps; может кэшироваться в памяти на `/telegram/telegram-web-app.js` и отдаваться только браузеру Mini App (на сервере не выполняется).
-- **`https://trudenboy.github.io/ma-provider-telegram/app/`** — опциональный статический фронтенд Mini App для режима **Remote Access**; hash-фрагмент `#rid=<Remote ID>` остаётся в браузере на стороне клиента и не отправляется на сервер GitHub Pages.
-- **`wss://signaling.music-assistant.io/ws`** — официальный сигнальный сервер Music Assistant Remote Access для установки WebRTC-соединения из браузера Mini App.
+| Параметр | По умолчанию | Назначение |
+| --- | --- | --- |
+| `bot_token` | — | Зашифрованный токен от BotFather. |
+| `allowed_user_ids` | — | Числовые ID через запятую или пробел. Пустой список блокирует обычные команды. |
+| `connection_mode` | `auto` | Выбор режима из таблицы выше. |
+| `miniapp_url` | — | Прямой адрес. Мастер может использовать внешний HTTPS-адрес MA. |
+| `remote_miniapp_url` | — | Выбранный адрес статической страницы для WebRTC. |
+| `mount_path` | `/telegram` | Префикс маршрутов на сервере MA. |
+| `enable_sendspin` | `true` | Воспроизведение на телефоне через Listen Here. |
+| `enable_party_mode` | `false` | Разрешить гостевые коды. |
+| `enable_widgets` | `false` | Экспериментальная команда /widget в расширенных настройках. |
+| `poll_timeout` | `30` | Время ожидания ответа Telegram в секундах (5–50). |

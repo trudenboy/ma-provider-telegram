@@ -27,7 +27,7 @@ description: Как сообщать об ошибках, предлагать �
 7. Откройте Pull Request в ветку `dev`.
 
 :::note
-**Источник истины:** этот репозиторий — единственный источник кода провайдера, который распространяется через [Music Assistant Community Catalog](https://github.com/music-assistant/community-catalog). Не создавайте issue и PR по этому провайдеру в `music-assistant/server`.
+Задачи и PR по Telegram направляйте в [репозиторий провайдера](https://github.com/trudenboy/ma-provider-telegram). Для изменений целевая ветка — `dev`. Файл `VERSION` обновляет мейнтейнер.
 :::
 
 ## Лицензия

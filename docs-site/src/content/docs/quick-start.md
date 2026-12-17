@@ -1,63 +1,32 @@
 ---
-title: Quick Start
-description: Step-by-step walkthrough to create a Telegram bot, pair your account in 1 click, and start controlling Music Assistant.
+title: Install and pair the bot
+description: From a fresh DEV SERVER installation to your first working playback command.
 ---
 
-Set up the Telegram provider in a few minutes using the built-in 3-step setup flow.
+## 1. Load the provider
 
-## Step 1: Create a Telegram Bot
+If **Telegram** is already available under **Settings → Plugin Providers**, skip to step 2. While [catalog admission](https://github.com/music-assistant/community-catalog/issues/185) is pending, use the [Music Assistant DEV SERVER add-on](https://github.com/music-assistant/home-assistant-addon/tree/main/music_assistant_dev) on a test instance. These options select the integration fork and pin the provider to a release.
 
-1. Open [@BotFather](https://t.me/BotFather) in Telegram and send `/newbot`.
-2. Choose a display name (for example `Home Music`) and a unique username ending in `bot` (for example `my_home_ma_bot`).
-3. Copy the HTTP API **Bot Token** returned by `@BotFather` (formatted like `123456789:ABC...`).
+```yaml
+server_repo: "trudenboy/ma-server@integration/dev"
+provider_repo: "trudenboy/ma-provider-telegram@v1.2.1"
+safe_mode: false
+```
 
-:::tip
-You do **not** need to run `/newapp` or configure WebApp URLs in `@BotFather` manually. Music Assistant registers bot commands and your Telegram Menu Button automatically on startup.
-:::
+Save and restart the add-on. The server branch can change on restart. Omit `server_repo` to keep the default server. For local development see [Docker](/ma-provider-telegram/dev-docker/).
 
-## Step 2: Add the Provider in Music Assistant
+## 2. Create a dedicated bot
 
-1. Open Music Assistant and go to **Settings → Plugins → Add → Telegram** (or **Settings → Marketplace → Plugins → Telegram**).
-2. Paste your **Bot Token**.
-3. Leave **Pair my Telegram account in 1 click** enabled so you do not have to look up numeric Telegram user IDs manually.
-4. Click **Next**.
+Send `/newbot` to [@BotFather](https://t.me/BotFather) and choose a name and username. Copy the token into **Bot Token** when adding **Telegram** in MA. Keep it private. MA sets up commands and the menu automatically. Running two pollers with the same token can interrupt pairing.
 
-## Step 3: Pair Your Account in 1 Click
+## 3. Pair your Telegram account
 
-1. The wizard opens a temporary one-time verification link (`https://t.me/<bot>?start=pair_...`).
-2. Click the button to open your bot in Telegram (or copy the link to your phone) and press **Start**.
-3. Return to Music Assistant — the setup flow captures your numeric Telegram ID automatically and advances to the final step.
+Keep **Pair my Telegram account in 1 click** enabled. Open the link from the wizard, tap **Start** within two minutes and return to MA. Check that your numeric ID appears in the allowed users field. If the link expired, enter your ID manually or generate an invitation later in [Telegram Connect](/ma-provider-telegram/features/telegram-connect/).
 
-:::note
-If you do not press **Start** within 2 minutes, pairing times out safely. You can either paste your numeric ID from [@userinfobot](https://t.me/userinfobot) on the final step or finish setup and generate an invite link later on the [Telegram Connect](/ma-provider-telegram/features/telegram-connect/) page.
-:::
+## 4. Choose a connection
 
-## Step 4: Confirm Connection Mode
+Select **Auto**. If your phone can reach MA over HTTPS, confirm the direct URL. For Remote Access, enter your own static URL or explicitly accept GitHub Pages after reading the [hosting details](/ma-provider-telegram/configuration/). You can leave both blank and use the bot.
 
-Choose how the Mini App connects to Music Assistant:
+## 5. Check playback
 
-- **Auto (recommended):** Uses Direct HTTPS when a valid external HTTPS URL is set, automatically falls back to **Zero-Config Remote Access** when MA Remote Access is active and you have selected a host, or stays in **Bot Only** mode.
-- **Zero-Config Remote Access:** Uses MA 2.11 WebRTC (`#rid=MA-XXXX-XXXX`) with no domain or port forwarding needed.
-- **Direct HTTPS:** Uses your reverse proxy, Cloudflare Tunnel, or Tailscale Funnel URL.
-- **Bot Only:** Chat commands and inline keyboards only.
-
-Click **Save** to start the bot.
-
-For Remote Access, enter your own Mini App HTTPS URL or leave the field blank and enable “I agree to load the Mini App from trudenboy.github.io”. The switch starts off.
-
-## Step 5: Control Music Assistant from Telegram
-
-Open your bot chat in Telegram and try:
-
-- **Menu Button** (bottom-left of chat input) — launches the Mini App remote (when Direct HTTPS or Remote Access is active); tap the **Listen Here** headphone icon in the topbar to stream Sendspin audio directly in the open Mini App window.
-- `/now` — shows the currently playing track with inline Play/Pause, Previous/Next, and Volume buttons.
-- `/widget` — sends a Bot API 10.4 live Now Playing HTML Widget that updates automatically on playback changes (falling back cleanly to `/now` on unsupported clients).
-- `/players` — switches the active speaker or group directly inside chat.
-- `/search <query>` — finds tracks and starts or queues playback.
-
-## Step 6: Invite Family Members or Party Guests
-
-- **Household users (permanent access):** Open **Telegram Connect** in Music Assistant's sidebar or send `/invite` to the bot from an already authorized account, share the single-use 10-minute link (`https://t.me/<bot>?start=invite_...`), and once they tap **Start**, their numeric ID is added to `allowed_user_ids`.
-- **Party Mode guests (temporary scoped access):** Enable **Enable Party Mode** in provider settings, then run `/party` (or click **Start Party Code** on **Telegram Connect**) to share a `t.me/<bot>?start=party_<code>` link. Guests receive a `GUEST` Mini App session without being added to `allowed_user_ids`; run `/party stop` anytime to revoke access.
-
-See [Configuration & Modes](/ma-provider-telegram/configuration/) for advanced settings, or [Troubleshooting](/ma-provider-telegram/known-issues/) if speakers in Docker do not receive audio.
+Send `/status` to verify the mode, then `/players` to choose a speaker. Send `/search jazz`, play a result and check `/now`. When the Mini App is configured, open it from the bot menu. [Troubleshoot a missing button or a silent speaker](/ma-provider-telegram/known-issues/).

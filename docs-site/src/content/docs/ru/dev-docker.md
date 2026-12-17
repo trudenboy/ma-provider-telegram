@@ -36,7 +36,6 @@ docker compose -f docker-compose.dev.yml up
 | Остановка | `docker compose -f docker-compose.dev.yml down` |
 | Перезапуск после правок | `docker compose -f docker-compose.dev.yml restart` |
 | Просмотр логов | `docker compose -f docker-compose.dev.yml logs -f` |
-| Сброс локального состояния | `rm -rf .ma-data/` и повторный запуск |
 
 ## Обновление кода и хранение данных
 

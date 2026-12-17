@@ -42,10 +42,10 @@ npm run dev
 | `provider/config.py` | Схема настроек `ConfigEntry` без зашитых строк (ключи и подписи вынесены в `strings.json`) |
 | `provider/constants.py` | Константы, хелперы режимов подключения, фильтр HA Ingress, `ensure_provider_strings_loaded()` |
 | `provider/strings.json` и `provider/translations/ru_RU.json` | Локализованные подписи, описания, пошаговые подсказки и предупреждения |
-| `provider/miniapp/` | Фронтенд Mini App (`index.html`, `app.css`, `app.js`, `webrtc.js`, `sendspin.js`) |
-| `specs/done/` | Архив спецификаций реализованных фич (`0001` Party Mode, `0002` HTML Widgets, `0003` In-App Sendspin) |
+| `provider/miniapp/` | Фронтенд Mini App (`index.html`, `app.css`, `app.js`, `transport.js`, `webrtc.js`, `sendspin.js`) |
+| `specs/done/` | Завершённые спецификации, включая выбор хостинга Mini App (0007). |
 | `docs-site/` | Документация Astro Starlight и скрипт `scripts/copy-miniapp.mjs` для публикации бандла |
-| `tests/` | Python- и JS-тесты (`test_manifest_and_strings`, `test_setup_flow`, `test_bot_api`, `test_auth_bridge`, `test_provider_lifecycle`, `test_connect_page_and_chat`, `test_provider_coverage`, `test_party_mode`, `test_widgets`, `test_sendspin_config`, `tests/js/miniapp.test.mjs`, `tests/standalone/test_miniapp_js.py`) |
+| `tests/` | Тесты Python, сценарии Mini App в `tests/js/` и проверки репозитория в `tests/standalone/`. |
 
 ## Ветки и Pull Request
 
@@ -55,9 +55,9 @@ npm run dev
 
 ## Процесс релиза
 
-1. Менеджер репозитория обновляет `VERSION` и `CHANGELOG.md` в ветке `dev` (тег вручную **не создаётся**).
-2. GitHub Actions **Pipeline** запускает все проверки (`pytest`, `ruff`, `mypy`, upstream-правила) и автоматически создаёт тег `vX.Y.Z` и GitHub Release.
-3. Workflow **Community catalog** валидирует манифест и загрузку в контейнере, после чего реестр автоматически подхватывает новый релиз.
+1. Добавьте запись в журнал изменений в PR с исправлением для `dev`. Мейнтейнер обновляет `VERSION` отдельно.
+2. После успешных проверок Pipeline публикует тег и релиз.
+3. CI провайдера проверяет совместимость с nightly. Для первого включения в каталог требуется [рассмотрение заявки](https://github.com/music-assistant/community-catalog/issues/185).
 
 ## Общее мульти-провайдерное окружение
 
@@ -70,3 +70,11 @@ python3 scripts/dev-workspace.py add telegram
 ./scripts/setup.sh --workspace ~/ma-workspace
 python3 scripts/dev-workspace.py run --dir ~/ma-workspace
 ```
+
+## Как Mini App подключается к MA
+
+При прямом HTTPS сервер отдаёт `/telegram/app` и файлы из установленной версии. Для API используется WebSocket `/ws`, для звука — `/sendspin`.
+
+При Remote Access страница на выбранном хосте читает `#rid` и `mount`, устанавливает соединение WebRTC и открывает каналы `ma-api`, `http_proxy` и `sendspin`. Канал HTTP становится доступен только после загрузки страницы. Скрипт сборки `node docs-site/scripts/copy-miniapp.mjs` заново создаёт `docs-site/dist/app/`, подключает Telegram SDK и добавляет к именам ресурсов хеши для обновления кэша.
+
+Для обычного входа провайдер проверяет подпись и срок действия `initData` на `/telegram/auth`. Гостевой код обрабатывает `/telegram/party/join`. Для запросов через WebRTC эти маршруты поддерживают заголовки `X-Telegram-Init-Data` и `X-Telegram-Join-Code`. Исключайте их значения из журналов и отчётов об ошибках.
