@@ -11,7 +11,7 @@ The **Connection mode** setting (`connection_mode`, default `auto`) controls how
    1. Valid explicit **Direct HTTPS Mini App URL** (`miniapp_url`) or valid Music Assistant **External URL** (`https://...`, excluding Home Assistant Ingress) → uses **Direct HTTPS**.
    2. Otherwise, if MA 2.11 **Remote Access** is connected with a `Remote ID` (`MA-XXXX-XXXX`) **and** the user has confirmed a **Remote Access Mini App HTTPS URL** (`remote_miniapp_url`) → uses **Zero-Config Remote Access**.
    3. Otherwise → falls back cleanly to **Bot Only** mode without connecting to any external host.
-2. **Zero-Config Remote Access (`remote_access`)** — points the Telegram Menu Button and `/start` button to `<remote_miniapp_url>/#rid=<Remote ID>&mount=<mount_path>` (during guided setup, `https://trudenboy.github.io/ma-provider-telegram/app/` is pre-filled with an explanation and can be replaced with a self-hosted static copy or cleared). Ideal behind CGNAT, Docker LANs, or Home Assistant OS without exposing HTTPS ports.
+2. **Zero-Config Remote Access (`remote_access`)** — points the Telegram Menu Button and `/start` button to `<remote_miniapp_url>/#rid=<Remote ID>&mount=<mount_path>`. Enter your own HTTPS URL or explicitly agree to use GitHub Pages.
 3. **Direct HTTPS (`direct_https`)** — points to your explicit **Mini App HTTPS URL** or `<External URL><mount_path>/app`. Best when you already run Nginx, Caddy, Traefik, Cloudflare Tunnel, or Tailscale Funnel.
 4. **Bot Only (`bot_only`)** — disables the Mini App Menu Button and runs chat commands and inline keyboards only.
 
@@ -30,7 +30,7 @@ The table below matches `provider/config.py` and the guided setup flow (`provide
 | **Long-polling timeout (s)** (`poll_timeout`) | Bot (Advanced) | `30` | Timeout in seconds (`5`–`50`) for Telegram `getUpdates` long polling. |
 | **Connection mode** (`connection_mode`) | Mini App | `auto` | One of `auto`, `remote_access`, `direct_https`, or `bot_only`. |
 | **Direct HTTPS Mini App URL (optional)** (`miniapp_url`) | Mini App | `""` | Custom `https://...` URL pointing to `/telegram/app` (must not be a Home Assistant Ingress path). Pre-filled during setup when MA External URL uses HTTPS. |
-| **Remote Access Mini App HTTPS URL (optional)** (`remote_miniapp_url`) | Mini App | `""` | Opt-in `https://...` static frontend URL used in `Remote Access` (or `Auto` without Direct HTTPS). Setup pre-fills `https://trudenboy.github.io/ma-provider-telegram/app/` for explicit confirmation; replace to self-host or clear to stay bot-only. |
+| **Remote Access Mini App HTTPS URL (optional)** (`remote_miniapp_url`) | Mini App | `""` | HTTPS URL of the static Mini App. Setup starts with a blank field. For GitHub Pages, leave it blank and turn on the consent switch. [Self-hosting instructions](/ma-provider-telegram/features/mini-app/). |
 | **Webserver mount path** (`mount_path`) | Mini App (Advanced) | `/telegram` | Route prefix registered on Music Assistant's internal webserver (`/telegram/app`, `/telegram/auth`, `/telegram/health`, etc.). |
 | **Enable Now Playing HTML Widgets (Experimental)** (`enable_widgets`) | Advanced | `false` | Experimental: enables `/widget` for Bot API 10.4 HTML Widgets (falls back to an auto-updating live chat card when rejected by Telegram). |
 | **Enable Party Mode** (`enable_party_mode`) | Features | `false` | Enables `/party`, guest join codes, and `t.me/<bot>?start=party_<code>` scoped `GUEST` sessions via `/telegram/party/join`. |

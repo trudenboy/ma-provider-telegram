@@ -46,3 +46,11 @@ In **Settings → Users**, Music Assistant displays the dedicated non-admin **`T
 - **Remote control for MA speakers:** Works reliably regardless of whether your phone screen is on or locked — audio plays on your MA speakers.
 - **Telegram Desktop on Linux:** Some Linux desktop Telegram builds render WebViews inside embedded browsers that stall on certain TLS/proxy configurations. If the Mini App shows a blank loading indicator on desktop Linux, use mobile Telegram, open the URL in a desktop browser, or control playback directly with [Bot & Chat Controls](/ma-provider-telegram/features/bot-commands/).
 - **In-app mobile audio & optional background mode:** The **Listen Here** Sendspin button streams PCM audio inside the Mini App and pauses on background by default. You can enable the per-device **Keep audio in background (experimental)** switch (via the **`BG: Off / On`** pill in the active banner or inside the Player Picker sheet, saved per device in `DeviceStorage`). Keeping background audio enabled works reliably on Telegram Desktop / Web and often when minimizing the Mini App sheet inside Telegram, though iOS `WKWebView` and Android WebView may still suspend `AudioContext` and background connections when Telegram itself is minimized or the screen locks. Per Music Assistant's Usage Policy, downloadable `sendAudio` file export is intentionally not implemented.
+
+## Self-hosting the Mini App
+
+1. From the repository root of your chosen release, run `node docs-site/scripts/copy-miniapp.mjs`. This prepares the static files and points the Telegram SDK script at Telegram.
+2. Publish the contents of `docs-site/dist/app/` on your HTTPS server. Verify that the directory URL, for example `https://music.example.org/app/`, serves `index.html`.
+3. Enable MA Remote Access. Enter the directory URL without a query or fragment in setup. Leave GitHub Pages consent off. MA adds the Remote ID automatically.
+
+To use the project site instead, leave the URL blank and explicitly agree to load the app from `trudenboy.github.io`. Its code can change independently of the provider release and can read Telegram initData, your Remote ID and your MA USER token. Reopening setup requires fresh consent. Without a selected host, Auto uses Direct HTTPS when available or keeps only bot commands.
