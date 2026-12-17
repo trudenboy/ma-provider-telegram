@@ -13,42 +13,46 @@
 **Related providers:** [Web Kiosk](https://github.com/trudenboy/ma-provider-web-kiosk) · [FastMCP Server](https://github.com/trudenboy/ma-provider-mcp)
 <!-- <<< ma-provider-tools sync (readme header) <<< -->
 
-> **Documentation:** [English](https://trudenboy.github.io/ma-provider-telegram/) · [Русский](https://trudenboy.github.io/ma-provider-telegram/ru/)
+Control [Music Assistant](https://www.music-assistant.io/) from Telegram. Choose a speaker, search for a track and move the queue to another room. Chat commands work without opening a port. The optional **Mini App** also turns your phone into a player.
 
-**Telegram** plugin provider for [Music Assistant](https://github.com/music-assistant/server) (2.11+): control Music Assistant from Telegram via a long-polling bot, interactive chat controls, and a Mini App remote (Direct HTTPS or MA Remote Access WebRTC), with 1-click pairing and a built-in **Telegram Connect** page.
+[Quick start](https://trudenboy.github.io/ma-provider-telegram/quick-start/) · [Руководство на русском](https://trudenboy.github.io/ma-provider-telegram/ru/quick-start/) · [Connection settings](https://trudenboy.github.io/ma-provider-telegram/configuration/)
 
-## Features
+<p align="center">
+  <img src="docs-site/public/screenshots/miniapp-player.png" width="30%" alt="Player with playback and volume controls" />
+  <img src="docs-site/public/screenshots/miniapp-queue.png" width="30%" alt="Queue with Transfer and guest requests" />
+  <img src="docs-site/public/screenshots/miniapp-party.png" width="30%" alt="Guest view with song requests and party controls" />
+</p>
 
-- **Zero-webhook Telegram Bot (Long Polling):** Runs inside Music Assistant using `self.mass.http_session` against the Telegram Bot API — no inbound port forwarding, public IP, or external bot backend required.
-- **1-Click Onboarding & Guided Setup Flow:**
-  - Step-by-step setup flow inside Music Assistant with clickable links to [@BotFather](https://t.me/BotFather) and [@userinfobot](https://t.me/userinfobot), encrypted credential storage, and full English & Russian (`ru_RU`) translations.
-  - 1-click Telegram account pairing via deep link (`t.me/<bot>?start=pair_...`) with 2-minute timeout fallback, plus automatic Bot Menu Button and command synchronization (`setMyCommands`, `setChatMenuButton`).
-- **4 Connection Modes (`Auto`, `Zero-Config Remote Access`, `Direct HTTPS`, `Bot Only`):**
-  - **Zero-Config Remote Access:** Connects the Mini App over MA 2.11's built-in WebRTC gateway (`#rid=<Remote ID>`) using `ma-api` and binary `http_proxy` DataChannels, with a self-hosted frontend or the project’s GitHub Pages site after explicit consent.
-  - **Direct HTTPS:** Connects directly to `wss://<host>/ws` and `/telegram/app` when Music Assistant is exposed via your own reverse proxy or tunnel (Home Assistant Ingress paths are excluded).
-  - **Bot Only:** Full chat-only operation with zero Mini App or WebRTC requirements.
-- **Mini App Remote Control:** Now Playing, Queue with guest/boost badges and queue transfer (`⇄`), Search & Recently Played, Player Picker with pinned **This device** badge and custom Sendspin device rename, persistent Mini-Player bar, tactile press/loading feedback, `SecureStorage` token caching, `X-Telegram-Init-Data` HMAC-SHA256 authentication, foreground in-app Sendspin playback (**Listen Here**), native Party Mode guest controls, and `activated`/`deactivated` lifecycle recovery.
-- **Built-in Telegram Connect Page:** Native provider page (`Telegram Connect`) inside Music Assistant showing live status, diagnostics (including Docker bridge `publish_ip` check), 1-click single-use 10-minute invite links, hybrid Party Mode guest code & Web Party controls, allowed-user management, and manual bot menu sync.
-- **Interactive Chat Controls & Bot API 10.4 HTML Widgets:** `/start`, `/status`, `/now` (with inline transport, volume & `⇄` transfer keyboard), `/widget` (live event-driven HTML widget with `/now` fallback), `/players`, `/transfer [name]`, `/search <query>`, `/invite`, `/party` (with Mini App & Web Party links), and `callback_query` / `widget_query` handling — fail-closed by default via `allowed_user_ids`.
+## Install and pair
 
-> **Architecture & Roadmap:** Full design details and platform boundaries are tracked in [SPEC.md](SPEC.md).
+[Version 1.2.1](https://github.com/trudenboy/ma-provider-telegram/releases/tag/v1.2.1) passed the technical checks for MA 2.11, beta and nightly. [Catalog admission](https://github.com/music-assistant/community-catalog/issues/185) is awaiting manual review. Until Telegram appears in Marketplace, use the **Music Assistant DEV SERVER** add-on with the following options.
 
-## Quick Start
+```yaml
+server_repo: "trudenboy/ma-server@integration/dev"
+provider_repo: "trudenboy/ma-provider-telegram@v1.2.1"
+safe_mode: false
+```
 
-1. Open [@BotFather](https://t.me/BotFather) in Telegram, run `/newbot`, and copy the HTTP API **Bot Token**.
-2. In Music Assistant, open **Settings → Plugin Providers → Add → Telegram**.
-3. Paste the **Bot Token**, keep **Pair my Telegram account in 1 click** enabled, open the generated link in Telegram, and press **Start**.
-4. Choose your connection mode. For Remote Access, enter [your own static HTTPS URL](docs-site/src/content/docs/features/mini-app.md#self-hosting-the-mini-app) or leave it blank and explicitly agree to use the project’s GitHub Pages site. In Auto, skipping both choices leaves Direct HTTPS or chat commands available.
-5. Open your bot in Telegram and send `/start`, `/now`, `/players`, or tap the **Menu Button** to launch the Mini App.
+The server line selects the integration fork. Omit it to keep the add-on’s default server. For a local checkout, see [Docker development](https://trudenboy.github.io/ma-provider-telegram/dev-docker/).
 
-## Network & External Services
+1. Restart the add-on. Create a dedicated bot with `/newbot` in [@BotFather](https://t.me/BotFather).
+2. In MA, add **Telegram** under **Settings → Plugin Providers**. Paste the token and keep one-click pairing enabled.
+3. Open the pairing link, tap **Start** within two minutes and return to MA. Choose **Auto** to get started.
+4. In the bot chat, send `/status`, select a speaker with `/players` and try `/now`.
 
-This provider contacts only the following hosts:
+## Choose how to connect
 
-- `https://api.telegram.org` — Telegram Bot API (long polling, messages, inline keyboards, bot commands, and Menu Button configuration).
-- `https://telegram.org/js/telegram-web-app.js` — official Telegram WebApp JS SDK, optionally cached in memory and served to the Mini App browser on `/telegram/telegram-web-app.js` (never executed server-side).
-- `https://trudenboy.github.io/ma-provider-telegram/app/` — optional static Mini App frontend for **Zero-Config Remote Access** mode; the `#rid=<Remote ID>` fragment stays client-side in the browser and is never sent to GitHub Pages.
-- `wss://signaling.music-assistant.io/ws` — official Music Assistant Remote Access WebRTC signaling server (used browser-side by the Mini App in Remote Access mode).
+| Goal | Setup |
+| --- | --- |
+| Use chat commands only | Choose **Bot Only**. MA polls the Telegram Bot API. |
+| Serve the Mini App from MA | Choose **Direct HTTPS** with an address such as `https://music.example.org/telegram/app` reachable from the phone. |
+| Reach MA behind NAT | Enable **Remote Access** and enter [your own static app URL](https://trudenboy.github.io/ma-provider-telegram/features/mini-app/#self-hosting-the-mini-app) or explicitly opt in to GitHub Pages. |
+
+**Auto** prefers Direct HTTPS, then connected Remote Access with a selected host, then chat only. The selected page can read Telegram sign-in data, the Remote ID and an MA user token. Only choose a host you trust. GitHub Pages code can change independently of the installed release.
+
+## Share access
+
+Use [Telegram Connect](https://trudenboy.github.io/ma-provider-telegram/features/telegram-connect/) to check connectivity and manage users. A single-use `/invite` link expires in ten minutes and grants ongoing access once redeemed. For temporary guests, enable **Party Mode**, share the link from `/party` and end the session with `/party stop`.
 
 ## Development
 
@@ -56,9 +60,7 @@ This provider contacts only the following hosts:
 ./scripts/setup.sh
 .venv/bin/pytest -q
 node --test tests/js/miniapp.test.mjs
-.venv/bin/ruff check provider tests
-.venv/bin/mypy provider tests
-.venv/bin/codespell provider tests specs docs-site/src README.md SPEC.md CONTEXT.md CLAUDE.local.md CHANGELOG.md
-.venv/bin/python scripts/check_upstream_rules.py
-.venv/bin/python scripts/check_method_order.py
+.venv/bin/pre-commit run --all-files
 ```
+
+[Development guide](https://trudenboy.github.io/ma-provider-telegram/development/) · [Testing](https://trudenboy.github.io/ma-provider-telegram/testing/) · [Roadmap](https://trudenboy.github.io/ma-provider-telegram/features/roadmap/)

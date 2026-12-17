@@ -1,28 +1,19 @@
 ---
-title: Дорожная карта
-description: Возможности, реализованные в v0.2.0 и v1.0.0, а также архитектурные ограничения из SPEC.md.
+title: Версии и планы
+description: Что доступно сейчас и какие варианты размещения Mini App обсуждаются.
 ---
 
-На этой странице перечислены возможности, доступные в `v0.2.0` и `v1.0.0`, а также ограничения платформы и политики из [`SPEC.md`](https://github.com/trudenboy/ma-provider-telegram/blob/dev/SPEC.md).
+## Уже доступно
 
-## Реализовано в v1.0.0
+- **1.2.1** запрашивает явное согласие на использование GitHub Pages в мастере настройки. Можно [разместить Mini App у себя](/ma-provider-telegram/ru/features/mini-app/).
+- **1.2.0** добавила отдельную учётную запись MA и настройку фонового звука для каждого устройства.
+- **1.1 и более ранние версии** добавили команды в чате, перенос очереди, гостевые заявки, виджеты и звук в Mini App.
 
-- **Интерактивные HTML-виджеты Bot API 10.4 (`enable_widgets`):** команда `/widget` отправляет компактную автономную HTML-карточку (`<= 32 КиБ`), которая обновляется по событиям Music Assistant через `editMessageWidgetData`, обрабатывает нажатия `widget_query` и автоматически переходит на `/now`, если клиент не поддерживает виджеты.
-- **Режим вечеринки Party Mode (`enable_party_mode`):** команды `/party` и `/party stop`, гостевые ссылки `t.me/<bot>?start=party_<code>`, маршрут `POST <mount_path>/party/join` (Direct HTTPS и WebRTC) и панель управления в **Telegram Connect** на базе `guest_access` Music Assistant.
-- **Встроенное аудио Sendspin (`enable_sendspin`):** кнопка **Слушать здесь** в шапке Mini App (`sendspin.js` через WSS `/sendspin` или WebRTC DataChannel `sendspin`) с разблокировкой `AudioContext` по нажатию, сохранением `client_id` в `DeviceStorage` и восстановлением после `activated` / `deactivated` / `visibilitychange`.
+[История изменений](https://github.com/trudenboy/ma-provider-telegram/blob/dev/CHANGELOG.md) · [Заявка в каталог](https://github.com/music-assistant/community-catalog/issues/185)
 
-## Реализовано в v0.2.0
+## На стадии исследования
 
-- Telegram-бот на long polling (`self.mass.http_session`, защита доступа `fail-closed` через `allowed_user_ids`)
-- Пошаговый мастер настройки `setup_flow` с привязкой аккаунта в 1 клик и переводом `ru_RU`
-- 4 режима подключения (**Авто**, **Remote Access**, **Прямой HTTPS**, **Только бот**) с фильтрацией ссылок Home Assistant Ingress
-- Автоматическая синхронизация `setMyCommands` и `setChatMenuButton` при старте
-- Mini App пульт управления (*Сейчас играет*, *Очередь*, *Поиск и недавнее*, *Выбор плеера*, постоянный мини-плеер, `X-Telegram-Init-Data`, `SecureStorage`, сброс кэша по SHA-256 `?v=<hash>`)
-- Двойной транспорт: **Прямой HTTPS / WSS** и **Zero-Config WebRTC** (`ma-api` + `http_proxy` через GitHub Pages)
-- Встроенная страница **Telegram Connect** внутри Music Assistant с диагностикой (включая проверку Docker `publish_ip`), одноразовыми приглашениями на 10 минут и управлением пользователями
-- Полное управление воспроизведением в чате (`/now`, `/players`, `/search`, `/invite`, `/status` и inline-клавиатуры)
+Для запуска WebRTC Telegram сначала открывает страницу по HTTPS. Обе идеи пока обсуждаются, даты выпуска нет.
 
-## Ограничения платформы и политики
-
-- **Фоновый звук в мобильном WebView:** iOS `WKWebView` и Android WebView останавливают `AudioContext` и каналы WebRTC при сворачивании Telegram или блокировке экрана; встроенный звук Sendspin работает, пока Mini App открыт на переднем плане.
-- **Без экспорта треков через `sendAudio`:** в соответствии с Usage Policy Music Assistant провайдер не сохраняет и не отправляет аудиофайлы для скачивания.
+- [#13 — Минимальный загрузчик](https://github.com/trudenboy/ma-provider-telegram/issues/13). Получать интерфейс от установленного провайдера по WebRTC. Доверие к первой странице по-прежнему необходимо.
+- [#14 — Стартовая страница на инфраструктуре MA](https://github.com/trudenboy/ma-provider-telegram/issues/14). Исследовать изолированный запуск приложения. Размещение потребует согласования с командой MA.

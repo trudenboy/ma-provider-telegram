@@ -42,10 +42,10 @@ npm run dev
 | `provider/config.py` | De-literalized `ConfigEntry` definitions (keys/options backed by `strings.json`) |
 | `provider/constants.py` | Shared constants, connection mode helpers, HA Ingress filtering, `ensure_provider_strings_loaded()` |
 | `provider/strings.json` & `provider/translations/ru_RU.json` | Localized UI labels, setup guides, error messages, and alerts |
-| `provider/miniapp/` | Frontend Mini App assets (`index.html`, `app.css`, `app.js`, `webrtc.js`, `sendspin.js`) |
-| `specs/done/` | Completed feature specifications (`0001` Party Mode, `0002` HTML Widgets, `0003` In-App Sendspin) |
+| `provider/miniapp/` | Frontend Mini App assets (`index.html`, `app.css`, `app.js`, `transport.js`, `webrtc.js`, `sendspin.js`) |
+| `specs/done/` | Completed specifications, including Mini App hosting consent (0007). |
 | `docs-site/` | Starlight documentation + `scripts/copy-miniapp.mjs` static bundle exporter |
-| `tests/` | Python & JS tests (`test_manifest_and_strings`, `test_setup_flow`, `test_bot_api`, `test_auth_bridge`, `test_provider_lifecycle`, `test_connect_page_and_chat`, `test_provider_coverage`, `test_party_mode`, `test_widgets`, `test_sendspin_config`, `tests/js/miniapp.test.mjs`, `tests/standalone/test_miniapp_js.py`) |
+| `tests/` | Python tests, Mini App scenarios in `tests/js/` and repository checks in `tests/standalone/`. |
 
 ## Branch & PR Lifecycle
 
@@ -55,9 +55,9 @@ npm run dev
 
 ## Release Process
 
-1. Maintainer updates `VERSION` and `CHANGELOG.md` on `dev` (do **not** create the git tag manually).
-2. The GitHub Actions **Pipeline** workflow validates gates (`pytest`, `ruff`, `mypy`, upstream rules) and automatically creates the `vX.Y.Z` tag and GitHub Release.
-3. The **Community catalog** workflow validates manifest/container compatibility, after which the registry picks up the new GitHub Release automatically.
+1. Include the changelog entry in the change PR targeting `dev`. The maintainer updates `VERSION` separately.
+2. After the checks pass, Pipeline publishes the tag and release.
+3. The provider’s catalog CI tests nightly compatibility. Initial admission also requires [registry review](https://github.com/music-assistant/community-catalog/issues/185).
 
 ## Shared Multi-Provider Workspace
 
@@ -70,3 +70,11 @@ python3 scripts/dev-workspace.py add telegram
 ./scripts/setup.sh --workspace ~/ma-workspace
 python3 scripts/dev-workspace.py run --dir ~/ma-workspace
 ```
+
+## How the Mini App connects
+
+With Direct HTTPS, MA serves `/telegram/app` and its assets from the installed release. The API uses WebSocket at `/ws` and audio uses `/sendspin`.
+
+With Remote Access, the chosen host serves the initial page. Its JavaScript reads `#rid` and `mount`, establishes WebRTC and opens the `ma-api`, `http_proxy` and `sendspin` channels. The HTTP channel becomes available only after the page loads. Running `node docs-site/scripts/copy-miniapp.mjs` recreates `docs-site/dist/app/`, references Telegram’s SDK and adds content hashes to asset URLs for cache invalidation.
+
+For regular sign-in, `/telegram/auth` checks the signature and freshness of `initData`. Guest codes go to `/telegram/party/join`. For WebRTC requests these routes accept the `X-Telegram-Init-Data` and `X-Telegram-Join-Code` headers. Keep their values out of logs and bug reports.
