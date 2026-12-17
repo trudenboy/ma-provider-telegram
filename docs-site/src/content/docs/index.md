@@ -32,8 +32,8 @@ Created and maintained by [TrudenBoy](https://github.com/TrudenBoy). Also availa
 
 | Mode | Best For | Mini App Transport | External Setup |
 | --- | --- | --- | --- |
-| **Auto** (`auto`) | Most installations | Direct HTTPS if configured, else live WebRTC Remote Access, else Bot Only | Automatic detection |
-| **Zero-Config Remote Access** (`remote_access`) | Home Assistant OS, Docker, CGNAT / home LAN without reverse proxy | Static bundle on GitHub Pages (`#rid=MA-XXXX-XXXX`) over MA WebRTC DataChannels | Enable MA Remote Access |
+| **Auto** (`auto`) | Most installations | Direct HTTPS if configured, else WebRTC with a selected host, else Bot Only | Automatic detection |
+| **Zero-Config Remote Access** (`remote_access`) | Home Assistant OS, Docker, CGNAT / home LAN without reverse proxy | Self-hosted bundle or GitHub Pages with consent (`#rid=MA-XXXX-XXXX`) over MA WebRTC DataChannels | Enable MA Remote Access |
 | **Direct HTTPS** (`direct_https`) | Existing reverse proxy, Cloudflare Tunnel, or Tailscale Funnel | Served from `/telegram/app` with `wss://<host>/ws` and `/imageproxy` | HTTPS External URL |
 | **Bot Only** (`bot_only`) | Chat commands only or restrictive desktop clients | Disabled (Menu Button & WebApp buttons cleared) | Bot Token only |
 

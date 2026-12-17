@@ -15,7 +15,7 @@
       "label": "Не обнаружен внешний HTTPS-адрес или активный Remote Access. Можно завершить настройку в режиме «Только чат-бот» (`/now`, `/players`, `/search`) или включить «Настройки → Система → Удалённый доступ (Remote Access)» в Music Assistant, чтобы Mini App работал без домена и проброса портов."
     },
     "setup_remote_miniapp_url_alert": {
-      "label": "HTTPS-хост Mini App для Remote Access: Telegram открывает Mini App только по публичному HTTPS-адресу. Когда у вас нет собственного домена, в поле ниже подставляется статический HTTPS-хост (по умолчанию https://trudenboy.github.io/ma-provider-telegram/app/), который подключается к серверу напрямую по шифрованному WebRTC (#rid=...) с не-админским токеном роли USER. Вы можете указать адрес своего HTTPS-хостинга с копией provider/miniapp/ или очистить поле, чтобы не использовать внешний хост."
+      "label": "Для Remote Access укажите адрес своей копии Mini App или разрешите загрузку с GitHub Pages. В режиме «Авто» без этого выбора доступны прямой HTTPS и команды бота."
     },
     "setup_docker_ip_alert": {
       "label": "Streamserver сейчас публикует адрес {0}, который может быть недоступен для колонок в локальной сети. Если звук не пойдёт на колонку, укажите LAN IP хоста в Настройки → Система → Сеть → Streamserver."
@@ -48,7 +48,7 @@
     },
     "remote_miniapp_url": {
       "label": "HTTPS-хост Mini App для Remote Access (необязательно)",
-      "description": "Публичный HTTPS-адрес статики Mini App для режима **Авто** (если нет прямого HTTPS) и **Remote Access (WebRTC)**. В URL передаётся `#rid=<remote_id>&mount=<mount_path>`, соединение идёт по WebRTC с правами роли USER (без прав администратора). Можно заменить на свой хостинг `provider/miniapp/` или очистить для отключения."
+      "description": "Введите HTTPS-адрес своей статической копии Mini App без параметров и фрагмента. Для использования GitHub Pages оставьте поле пустым и дайте согласие в мастере настройки."
     },
     "mount_path": {
       "label": "Путь на веб-сервере MA",
@@ -69,6 +69,10 @@
     "poll_timeout": {
       "label": "Таймаут long-polling (сек.)",
       "description": "Серверный таймаут ожидания обновлений Telegram getUpdates (5–50 секунд)."
+    },
+    "setup_use_hosted_miniapp": {
+      "label": "Я согласен на загрузку Mini App с trudenboy.github.io",
+      "description": "Если поле URL пустое, Telegram откроет https://trudenboy.github.io/ma-provider-telegram/app/ для Remote Access. Код страницы может меняться независимо от версии провайдера. Ему доступны данные входа Telegram (initData), Remote ID и токен MA с правами USER. Свой адрес имеет приоритет."
     }
   },
   "setup_flow": {
@@ -82,10 +86,14 @@
     },
     "connection": {
       "title": "Шаг 3: Режим подключения и доступ",
-      "description": "**Обнаруженная конфигурация:** `{0}`\n\n- **Как выбирается URL в режиме Авто:** Если настроен прямой HTTPS-адрес (или External URL на HTTPS), Telegram открывает ваш сервер напрямую. Иначе при включённом Remote Access используется **HTTPS-хост Mini App для Remote Access**: Telegram загружает статику с этого адреса и подключается по шифрованному WebRTC от имени отдельного не-админского пользователя (`USER`).\n- **Вы можете изменить URL:** При необходимости замените адрес в полях ниже на свой хостинг или очистите его.\n- **Работа без Mini App (или Telegram Desktop на Linux):** команды `/now`, `/players`, `/search`, `/invite` работают в любом режиме прямо в чате."
+      "description": "Обнаружено в MA — {0}. В режиме «Авто» приоритет у прямого HTTPS. Для Remote Access укажите свой URL или дайте согласие ниже. Без подходящего адреса в режиме «Авто» останутся доступны команды бота."
     }
   },
   "page": {
     "label": "Telegram Connect"
+  },
+  "errors": {
+    "remote_host_required": "Укажите свой HTTPS-адрес или разрешите загрузку с GitHub Pages.",
+    "invalid_remote_host": "Введите HTTPS-адрес без Ingress, параметров и фрагмента."
   }
 }

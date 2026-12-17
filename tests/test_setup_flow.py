@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from music_assistant.constants import CONF_PROVIDERS
 from music_assistant.models.setup_flow import StepExpiredError
 from provider.bot_api import TelegramAPIError
@@ -170,6 +172,7 @@ async def test_run_setup_pairing_timeout_falls_back_to_manual(mock_mass: MagicMo
                 CONF_CONNECTION_MODE: CONNECTION_MODE_REMOTE_ACCESS,
                 CONF_MINIAPP_URL: "",
                 CONF_ALLOWED_USER_IDS: "42, 100",
+                CONF_REMOTE_MINIAPP_URL: "https://example.org/app/",
             },
         ],
         expire_pairing=True,
@@ -202,7 +205,7 @@ async def test_run_setup_pairing_timeout_falls_back_to_manual(mock_mass: MagicMo
             CONF_ALLOWED_USER_IDS: "42, 100",
             CONF_CONNECTION_MODE: CONNECTION_MODE_REMOTE_ACCESS,
             CONF_MINIAPP_URL: "",
-            CONF_REMOTE_MINIAPP_URL: "",
+            CONF_REMOTE_MINIAPP_URL: "https://example.org/app/",
         },
     )
 
@@ -290,10 +293,10 @@ async def test_run_setup_loads_provider_strings(mock_mass: MagicMock) -> None:
     )
 
 
-async def test_run_setup_prefills_and_validates_explicit_urls_in_auto_mode(
+async def test_run_setup_validates_custom_host_without_prefilling_in_auto_mode(
     mock_mass: MagicMock,
 ) -> None:
-    """In ``auto`` mode, setup pre-fills the detected HTTPS/Remote Mini App URL with an alert."""
+    """Auto mode offers an empty host field and validates a custom HTTPS URL."""
     mock_mass.webserver.external_url = None
     mock_mass.webserver.remote_access = MagicMock(remote_id="MA-9876-ZYXW", is_connected=True)
     session = _make_session(
@@ -325,7 +328,7 @@ async def test_run_setup_prefills_and_validates_explicit_urls_in_auto_mode(
     assert errors is None
     assert any(entry.key == SETUP_REMOTE_MINIAPP_URL_ALERT for entry in conn_entries)
     remote_entry = next(entry for entry in conn_entries if entry.key == CONF_REMOTE_MINIAPP_URL)
-    assert remote_entry.default_value == DEFAULT_HOSTED_MINIAPP_URL
+    assert remote_entry.default_value == ""
     assert session.recorded_forms[2][2] is not None
     assert CONF_REMOTE_MINIAPP_URL in session.recorded_forms[2][2]
     session.finish.assert_awaited_once_with(
@@ -337,3 +340,112 @@ async def test_run_setup_prefills_and_validates_explicit_urls_in_auto_mode(
             CONF_REMOTE_MINIAPP_URL: "https://selfhosted.example.com/tg-app/",
         },
     )
+
+
+async def test_remote_access_requires_explicit_consent(mock_mass: MagicMock) -> None:
+    """Only an affirmative switch may select the project host on the connection form."""
+    mock_mass.webserver.remote_access = MagicMock(remote_id="MA-9876-ZYXW", is_connected=True)
+    remote = {CONF_CONNECTION_MODE: CONNECTION_MODE_REMOTE_ACCESS, CONF_ALLOWED_USER_IDS: "42"}
+    session = _make_session(
+        mock_mass,
+        [
+            {CONF_BOT_TOKEN: "123:VALID", SETUP_PAIR_VIA_TELEGRAM: False},
+            remote,
+            {
+                **remote,
+                CONF_REMOTE_MINIAPP_URL: "https://TRUDENBOY.github.io/ma-provider-telegram/app",
+            },
+            {**remote, "setup_use_hosted_miniapp": False},
+            {**remote, "setup_use_hosted_miniapp": True},
+        ],
+    )
+    with patch("provider.setup_flow.TelegramBotClient.get_me", return_value={"username": "ma_bot"}):
+        await run_setup(session)
+
+    assert len(session.recorded_forms) == 5
+    for entries, _, _ in session.recorded_forms[1:]:
+        defaults = {entry.key: entry.default_value for entry in entries}
+        assert defaults[CONF_REMOTE_MINIAPP_URL] == ""
+        assert defaults["setup_use_hosted_miniapp"] is False
+    for _, _, errors in session.recorded_forms[2:]:
+        assert CONF_REMOTE_MINIAPP_URL in errors
+    options = session.finish.await_args.kwargs["options"]
+    assert options[CONF_REMOTE_MINIAPP_URL] == DEFAULT_HOSTED_MINIAPP_URL
+    assert "setup_use_hosted_miniapp" not in options
+
+
+@pytest.mark.parametrize(
+    ("saved", "submitted", "consent", "expected"),
+    [
+        (DEFAULT_HOSTED_MINIAPP_URL, "", False, ""),
+        ("", "", True, DEFAULT_HOSTED_MINIAPP_URL),
+        ("", "", "false", ""),
+        ("https://me.example/app/", "https://me.example/app/", True, "https://me.example/app/"),
+    ],
+)
+async def test_auto_host_choice(
+    mock_mass: MagicMock, saved: str, submitted: str, consent: bool | str, expected: str
+) -> None:
+    """Reconfiguration preserves custom hosts and never infers consent from prior setup."""
+    mock_mass.config.get.return_value = {"values": {CONF_REMOTE_MINIAPP_URL: saved}}
+    mock_mass.webserver.remote_access = MagicMock(remote_id="MA-9876-ZYXW", is_connected=True)
+    session = _make_session(
+        mock_mass,
+        [
+            {CONF_BOT_TOKEN: "123:VALID", SETUP_PAIR_VIA_TELEGRAM: False},
+            {
+                CONF_CONNECTION_MODE: CONNECTION_MODE_AUTO,
+                CONF_REMOTE_MINIAPP_URL: submitted,
+                "setup_use_hosted_miniapp": consent,
+                CONF_ALLOWED_USER_IDS: "42",
+            },
+        ],
+        instance_id="telegram_1",
+    )
+    with patch("provider.setup_flow.TelegramBotClient.get_me", return_value={"username": "ma_bot"}):
+        await run_setup(session)
+    defaults = {entry.key: entry.default_value for entry in session.recorded_forms[1][0]}
+    assert defaults[CONF_REMOTE_MINIAPP_URL] == submitted
+    assert defaults["setup_use_hosted_miniapp"] is False
+    assert session.finish.await_args.kwargs["options"][CONF_REMOTE_MINIAPP_URL] == expected
+
+
+@pytest.mark.parametrize("mode", ["direct_https", "bot_only"])
+async def test_other_modes_ignore_hosted_consent(mock_mass: MagicMock, mode: str) -> None:
+    """Changing modes cannot carry a checked switch into a saved remote URL."""
+    session = _make_session(
+        mock_mass,
+        [
+            {CONF_BOT_TOKEN: "123:VALID", SETUP_PAIR_VIA_TELEGRAM: False},
+            {
+                CONF_CONNECTION_MODE: mode,
+                "setup_use_hosted_miniapp": True,
+                CONF_MINIAPP_URL: "https://ma.example.org/telegram/app",
+                CONF_ALLOWED_USER_IDS: "42",
+            },
+        ],
+    )
+    with patch("provider.setup_flow.TelegramBotClient.get_me", return_value={"username": "ma_bot"}):
+        await run_setup(session)
+    assert session.finish.await_args.kwargs["options"][CONF_REMOTE_MINIAPP_URL] == ""
+
+
+@pytest.mark.parametrize("url", ["https://", "https://[broken", "https://me.example/app/#fragment"])
+async def test_malformed_remote_host_never_selects_fallback(mock_mass: MagicMock, url: str) -> None:
+    """Invalid user input must be corrected before setup can select any host."""
+    session = _make_session(
+        mock_mass,
+        [
+            {CONF_BOT_TOKEN: "123:VALID", SETUP_PAIR_VIA_TELEGRAM: False},
+            {
+                CONF_REMOTE_MINIAPP_URL: url,
+                "setup_use_hosted_miniapp": True,
+                CONF_ALLOWED_USER_IDS: "42",
+            },
+            {CONF_REMOTE_MINIAPP_URL: "", CONF_ALLOWED_USER_IDS: "42"},
+        ],
+    )
+    with patch("provider.setup_flow.TelegramBotClient.get_me", return_value={"username": "ma_bot"}):
+        await run_setup(session)
+    assert session.finish.await_args.kwargs["options"][CONF_REMOTE_MINIAPP_URL] == ""
+    assert CONF_REMOTE_MINIAPP_URL in session.recorded_forms[2][2]

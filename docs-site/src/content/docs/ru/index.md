@@ -32,8 +32,8 @@ description: Управление Music Assistant из Telegram через бо�
 
 | Режим | Для каких сценариев подходит | Транспорт Mini App | Что требуется от сети |
 | --- | --- | --- | --- |
-| **Авто** (`auto`) | Большинство установок | Прямой HTTPS (если настроен) → иначе WebRTC Remote Access → иначе Только бот | Определяется автоматически |
-| **Remote Access (Zero-Config)** (`remote_access`) | Home Assistant OS, Docker, серый IP (CGNAT) без reverse proxy | Статический бандл на GitHub Pages (`#rid=MA-XXXX-XXXX`) поверх WebRTC DataChannels | Включённый MA Remote Access |
+| **Авто** (`auto`) | Большинство установок | Прямой HTTPS (если настроен) → иначе WebRTC с выбранным хостом → иначе Только бот | Определяется автоматически |
+| **Remote Access (Zero-Config)** (`remote_access`) | Home Assistant OS, Docker, серый IP (CGNAT) без reverse proxy | Свой хостинг или GitHub Pages с согласия пользователя (`#rid=MA-XXXX-XXXX`) поверх WebRTC DataChannels | Включённый MA Remote Access |
 | **Прямой HTTPS** (`direct_https`) | Свой Nginx / Caddy / Cloudflare Tunnel / Tailscale Funnel | Открывается с `/telegram/app` (`wss://<host>/ws` и `/imageproxy`) | Внешний HTTPS URL |
 | **Только бот** (`bot_only`) | Управление командами в чате или на десктопах без WebView | Отключён (кнопка меню и WebApp-кнопка скрыты) | Только токен бота |
 

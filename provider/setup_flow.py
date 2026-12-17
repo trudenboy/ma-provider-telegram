@@ -10,9 +10,10 @@ from typing import TYPE_CHECKING, Any
 import aiohttp
 from music_assistant_models.config_entries import ConfigEntry, ConfigValueOption
 from music_assistant_models.enums import ConfigEntryType
+from yarl import URL
 
 from music_assistant.constants import CONF_PROVIDERS
-from music_assistant.models.setup_flow import StepExpiredError
+from music_assistant.models.setup_flow import SetupFlowError, StepExpiredError
 
 from .bot_api import TelegramAPIError, TelegramBotClient
 from .constants import (
@@ -48,6 +49,8 @@ SETUP_TOKEN_CONFIGURED_HINT = "setup_token_configured_hint"  # noqa: S105
 SETUP_PAIRING_TIMEOUT_ALERT = "setup_pairing_timeout_alert"
 SETUP_REMOTE_ACCESS_HINT = "setup_remote_access_hint"
 SETUP_REMOTE_MINIAPP_URL_ALERT = "setup_remote_miniapp_url_alert"
+PROJECT_HOST = URL(DEFAULT_HOSTED_MINIAPP_URL).host
+SETUP_USE_HOSTED_MINIAPP = "setup_use_hosted_miniapp"
 SETUP_DOCKER_IP_ALERT = "setup_docker_ip_alert"
 
 BOTFATHER_URL = "https://t.me/BotFather"
@@ -67,7 +70,6 @@ async def run_setup(session: SetupSession) -> None:
         existing_mount,
         existing_encrypted_token,
         has_saved_miniapp,
-        has_saved_remote_miniapp,
     ) = _load_existing_state(session)
     has_existing_token = bool(existing_encrypted_token)
 
@@ -102,7 +104,6 @@ async def run_setup(session: SetupSession) -> None:
         existing_miniapp=existing_miniapp,
         existing_remote_miniapp=existing_remote_miniapp,
         has_saved_miniapp=has_saved_miniapp,
-        has_saved_remote_miniapp=has_saved_remote_miniapp,
         existing_mount=existing_mount,
         pairing_timed_out=pairing_timed_out,
     )
@@ -204,34 +205,29 @@ async def _step_connection(
     existing_miniapp: str,
     existing_remote_miniapp: str,
     has_saved_miniapp: bool,
-    has_saved_remote_miniapp: bool,
     existing_mount: str,
     pairing_timed_out: bool,
 ) -> tuple[str, str, str, str]:
     """Show auto-detected endpoint summary, editable Mini App URLs, and contextual alerts."""
-    errors: dict[str, str] | None = None
+    errors: dict[str, str | SetupFlowError] | None = None
     mode = existing_mode
     allowed_ids = existing_allowed
     (
         summary,
         detected_mode,
         detected_direct_url,
-        detected_remote_url,
         publish_ip,
         publish_ip_ok,
     ) = _detect_connection_state(
         session.mass,
         mount_path=existing_mount,
         explicit_url=existing_miniapp,
-        remote_hosted_url=existing_remote_miniapp,
     )
     miniapp_url = (
         existing_miniapp if has_saved_miniapp else (existing_miniapp or detected_direct_url)
     )
     remote_miniapp_url = (
-        existing_remote_miniapp
-        if has_saved_remote_miniapp
-        else (existing_remote_miniapp or detected_remote_url)
+        "" if _https_host(existing_remote_miniapp) == PROJECT_HOST else existing_remote_miniapp
     )
 
     while True:
@@ -269,23 +265,57 @@ async def _step_connection(
             errors = {CONF_ALLOWED_USER_IDS: str(err)}
             continue
 
-        if miniapp_url and not is_direct_https_url(miniapp_url):
+        if miniapp_url and _https_host(miniapp_url) in (None, PROJECT_HOST):
             errors = {
                 CONF_MINIAPP_URL: (
-                    "Mini App URL must start with https:// and cannot use a Home Assistant Ingress path"
+                    "Use the direct HTTPS URL of your MA server without Home Assistant Ingress."
                 )
             }
             continue
 
-        if remote_miniapp_url and not is_direct_https_url(remote_miniapp_url):
+        remote_host = _https_host(remote_miniapp_url)
+        if remote_miniapp_url and (
+            not remote_host or "#" in remote_miniapp_url or "?" in remote_miniapp_url
+        ):
             errors = {
-                CONF_REMOTE_MINIAPP_URL: (
-                    "Remote Access Mini App URL must start with https:// and cannot use Home Assistant Ingress"
+                CONF_REMOTE_MINIAPP_URL: SetupFlowError(
+                    "Enter an HTTPS address without Ingress, query parameters or a fragment.",
+                    translation_key="invalid_remote_host",
+                    translation_owner="provider.telegram",
                 )
             }
             continue
+
+        project_host = remote_host == PROJECT_HOST
+        if project_host:
+            remote_miniapp_url = ""
+        if not remote_miniapp_url and mode in (CONNECTION_MODE_AUTO, CONNECTION_MODE_REMOTE_ACCESS):
+            if answers.get(SETUP_USE_HOSTED_MINIAPP) is True:
+                remote_miniapp_url = DEFAULT_HOSTED_MINIAPP_URL
+            elif mode == CONNECTION_MODE_REMOTE_ACCESS or project_host:
+                errors = {
+                    CONF_REMOTE_MINIAPP_URL: SetupFlowError(
+                        "Enter your own HTTPS URL or agree to use GitHub Pages.",
+                        translation_key="remote_host_required",
+                        translation_owner="provider.telegram",
+                    )
+                }
+                continue
 
         return allowed_ids, mode, miniapp_url, remote_miniapp_url
+
+
+def _https_host(url: str) -> str | None:
+    """Return a normalized host for a usable HTTPS address."""
+    if not is_direct_https_url(url) or "\\" in url or any(c.isspace() for c in url):
+        return None
+    try:
+        parsed = URL(url)
+        if parsed.user is not None or not parsed.host:
+            return None
+        return parsed.host.rstrip(".")
+    except ValueError:
+        return None
 
 
 def _build_connection_entries(
@@ -384,6 +414,16 @@ def _build_connection_entries(
                 category="miniapp",
             ),
             ConfigEntry(
+                key=SETUP_USE_HOSTED_MINIAPP,
+                type=ConfigEntryType.BOOLEAN,
+                label=None,
+                description=None,
+                default_value=False,
+                help_link=DOCS_MINIAPP_URL,
+                required=False,
+                category="miniapp",
+            ),
+            ConfigEntry(
                 key=CONF_ALLOWED_USER_IDS,
                 type=ConfigEntryType.STRING,
                 label=None,
@@ -454,8 +494,7 @@ def _detect_connection_state(
     *,
     mount_path: str,
     explicit_url: str,
-    remote_hosted_url: str,
-) -> tuple[str, str, str, str, str | None, bool]:
+) -> tuple[str, str, str, str | None, bool]:
     """Inspect MA URLs, Remote Access, and LAN streamserver IP for the setup UI."""
     webserver = getattr(mass, "webserver", None)
     raw_external = getattr(webserver, "external_url", None)
@@ -483,7 +522,6 @@ def _detect_connection_state(
             f"Direct HTTPS ({clean_explicit})",
             CONNECTION_MODE_DIRECT_HTTPS,
             clean_explicit,
-            "",
             publish_ip,
             publish_ip_ok,
         )
@@ -493,17 +531,14 @@ def _detect_connection_state(
             f"Direct HTTPS ({direct_url})",
             CONNECTION_MODE_DIRECT_HTTPS,
             direct_url,
-            "",
             publish_ip,
             publish_ip_ok,
         )
     if remote_id and remote_connected:
-        suggested_host = remote_hosted_url.strip() or DEFAULT_HOSTED_MINIAPP_URL
         return (
-            f"Zero-Config WebRTC ({suggested_host} · Remote ID {remote_id})",
+            "Remote Access (WebRTC)",
             CONNECTION_MODE_REMOTE_ACCESS,
             "",
-            suggested_host,
             publish_ip,
             publish_ip_ok,
         )
@@ -512,20 +547,20 @@ def _detect_connection_state(
         summary = "Bot-only (enable Remote Access in MA Network settings for zero-config Mini App)"
     else:
         summary = "Bot-only (no external HTTPS URL or active Remote Access detected)"
-    return summary, CONNECTION_MODE_BOT_ONLY, "", "", publish_ip, publish_ip_ok
+    return summary, CONNECTION_MODE_BOT_ONLY, "", publish_ip, publish_ip_ok
 
 
 def _load_existing_state(
     session: SetupSession,
-) -> tuple[str, str, str, str, str, str | None, bool, bool]:
+) -> tuple[str, str, str, str, str, str | None, bool]:
     """Load stored values when reconfiguring an existing provider instance."""
     instance_id = session.context.instance_id
     if not instance_id:
-        return "", CONNECTION_MODE_AUTO, "", "", DEFAULT_MOUNT_PATH, None, False, False
+        return "", CONNECTION_MODE_AUTO, "", "", DEFAULT_MOUNT_PATH, None, False
 
     raw_conf: Any = session.mass.config.get(f"{CONF_PROVIDERS}/{instance_id}")
     if not isinstance(raw_conf, dict):
-        return "", CONNECTION_MODE_AUTO, "", "", DEFAULT_MOUNT_PATH, None, False, False
+        return "", CONNECTION_MODE_AUTO, "", "", DEFAULT_MOUNT_PATH, None, False
 
     values = raw_conf.get("values")
     setup_data = raw_conf.get("setup_data")
@@ -535,7 +570,6 @@ def _load_existing_state(
     remote_miniapp = ""
     mount = DEFAULT_MOUNT_PATH
     has_saved_miniapp = False
-    has_saved_remote_miniapp = False
     if isinstance(values, dict):
         raw_allowed = values.get(CONF_ALLOWED_USER_IDS)
         if isinstance(raw_allowed, str):
@@ -549,7 +583,6 @@ def _load_existing_state(
             if isinstance(raw_miniapp, str):
                 miniapp = raw_miniapp
         if CONF_REMOTE_MINIAPP_URL in values:
-            has_saved_remote_miniapp = True
             raw_remote = values.get(CONF_REMOTE_MINIAPP_URL)
             if isinstance(raw_remote, str):
                 remote_miniapp = raw_remote
@@ -571,5 +604,4 @@ def _load_existing_state(
         mount,
         encrypted_token,
         has_saved_miniapp,
-        has_saved_remote_miniapp,
     )

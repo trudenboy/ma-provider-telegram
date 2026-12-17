@@ -11,7 +11,7 @@ description: Режимы подключения Mini App, поведение с
    1. Задан корректный **Прямой HTTPS-адрес Mini App** (`miniapp_url`) или **External URL** в Music Assistant (`https://...`, кроме Home Assistant Ingress) → выбирается **Прямой HTTPS**.
    2. Иначе, если в MA 2.11 включён **Remote Access** (`MA-XXXX-XXXX`) **и** пользователь подтвердил **HTTPS-хост Mini App для Remote Access** (`remote_miniapp_url`) → выбирается **Remote Access (Zero-Config)**.
    3. Иначе → провайдер запускается в режиме **Только бот** без обращения к внешним хостам.
-2. **Remote Access (`remote_access`)** — настраивает кнопку меню и `/start` на `<remote_miniapp_url>/#rid=<Remote ID>&mount=<mount_path>` (при первоначальной настройке явно подставляется `https://trudenboy.github.io/ma-provider-telegram/app/` с пояснением, его можно заменить на свой хостинг или очистить). Подходит для работы за NAT, в Docker и Home Assistant OS без внешнего HTTPS-домена.
+2. **Remote Access (`remote_access`)** — настраивает кнопку меню и `/start` на `<remote_miniapp_url>/#rid=<Remote ID>&mount=<mount_path>`. Укажите свой HTTPS-адрес или явно разрешите загрузку с GitHub Pages.
 3. **Прямой HTTPS (`direct_https`)** — использует указанный **HTTPS URL Mini App** или `<External URL><mount_path>/app`. Подходит при наличии Nginx, Caddy, Traefik, Cloudflare Tunnel или Tailscale Funnel.
 4. **Только бот (`bot_only`)** — отключает кнопку Mini App и оставляет управление только через команды и inline-клавиатуры в чате.
 
@@ -30,7 +30,7 @@ description: Режимы подключения Mini App, поведение с
 | **Таймаут long polling (с)** (`poll_timeout`) | Бот (доп.) | `30` | Таймаут в секундах (`5`–`50`) для запросов `getUpdates`. |
 | **Режим подключения** (`connection_mode`) | Mini App | `auto` | `auto`, `remote_access`, `direct_https` или `bot_only`. |
 | **Прямой HTTPS-адрес Mini App (опционально)** (`miniapp_url`) | Mini App | `""` | Собственный `https://...` адрес для `/telegram/app` (не должен вести на HA Ingress). Предзаполняется мастером, если External URL настроен на HTTPS. |
-| **HTTPS-хост Mini App для Remote Access (опционально)** (`remote_miniapp_url`) | Mini App | `""` | Явно подтверждаемый `https://...` хост статики для **Remote Access** (и **Авто** без прямого HTTPS). Мастер подставляет `https://trudenboy.github.io/ma-provider-telegram/app/` для подтверждения; можно заменить на свой хостинг или очистить. |
+| **HTTPS-хост Mini App для Remote Access (опционально)** (`remote_miniapp_url`) | Mini App | `""` | HTTPS-адрес статической копии Mini App. В мастере поле изначально пустое. Для GitHub Pages оставьте его пустым и включите согласие. [Свой хостинг](/ma-provider-telegram/ru/features/mini-app/). |
 | **Префикс веб-сервера** (`mount_path`) | Mini App (доп.) | `/telegram` | Префикс маршрутов на веб-сервере MA (`/telegram/app`, `/telegram/auth`, `/telegram/health` и др.). |
 | **HTML-виджеты «Сейчас играет» (экспериментально)** (`enable_widgets`) | Расширенные (`advanced`) | `false` | Экспериментальная функция: включает команду `/widget` (при ограничении `sendWidget` на стороне Telegram отправляет автообновляемую карточку). |
 | **Режим вечеринки (Party Mode)** (`enable_party_mode`) | Функции | `false` | Включает команду `/party`, гостевые коды и ссылки `t.me/<bot>?start=party_<code>` с ограниченной ролью `GUEST`. |

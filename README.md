@@ -24,7 +24,7 @@
   - Step-by-step setup flow inside Music Assistant with clickable links to [@BotFather](https://t.me/BotFather) and [@userinfobot](https://t.me/userinfobot), encrypted credential storage, and full English & Russian (`ru_RU`) translations.
   - 1-click Telegram account pairing via deep link (`t.me/<bot>?start=pair_...`) with 2-minute timeout fallback, plus automatic Bot Menu Button and command synchronization (`setMyCommands`, `setChatMenuButton`).
 - **4 Connection Modes (`Auto`, `Zero-Config Remote Access`, `Direct HTTPS`, `Bot Only`):**
-  - **Zero-Config Remote Access:** Connects the Mini App over MA 2.11's built-in WebRTC gateway (`#rid=<Remote ID>`) using `ma-api` and binary `http_proxy` DataChannels, hosted cleanly on GitHub Pages.
+  - **Zero-Config Remote Access:** Connects the Mini App over MA 2.11's built-in WebRTC gateway (`#rid=<Remote ID>`) using `ma-api` and binary `http_proxy` DataChannels, with a self-hosted frontend or the project’s GitHub Pages site after explicit consent.
   - **Direct HTTPS:** Connects directly to `wss://<host>/ws` and `/telegram/app` when Music Assistant is exposed via your own reverse proxy or tunnel (Home Assistant Ingress paths are excluded).
   - **Bot Only:** Full chat-only operation with zero Mini App or WebRTC requirements.
 - **Mini App Remote Control:** Now Playing, Queue with guest/boost badges and queue transfer (`⇄`), Search & Recently Played, Player Picker with pinned **This device** badge and custom Sendspin device rename, persistent Mini-Player bar, tactile press/loading feedback, `SecureStorage` token caching, `X-Telegram-Init-Data` HMAC-SHA256 authentication, foreground in-app Sendspin playback (**Listen Here**), native Party Mode guest controls, and `activated`/`deactivated` lifecycle recovery.
@@ -38,7 +38,7 @@
 1. Open [@BotFather](https://t.me/BotFather) in Telegram, run `/newbot`, and copy the HTTP API **Bot Token**.
 2. In Music Assistant, open **Settings → Plugin Providers → Add → Telegram**.
 3. Paste the **Bot Token**, keep **Pair my Telegram account in 1 click** enabled, open the generated link in Telegram, and press **Start**.
-4. Choose your connection mode (**Auto** is recommended) and finish setup.
+4. Choose your connection mode. For Remote Access, enter [your own static HTTPS URL](docs-site/src/content/docs/features/mini-app.md#self-hosting-the-mini-app) or leave it blank and explicitly agree to use the project’s GitHub Pages site. In Auto, skipping both choices leaves Direct HTTPS or chat commands available.
 5. Open your bot in Telegram and send `/start`, `/now`, `/players`, or tap the **Menu Button** to launch the Mini App.
 
 ## Network & External Services

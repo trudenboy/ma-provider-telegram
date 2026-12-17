@@ -36,12 +36,14 @@ If you do not press **Start** within 2 minutes, pairing times out safely. You ca
 
 Choose how the Mini App connects to Music Assistant:
 
-- **Auto (recommended):** Uses Direct HTTPS when a valid external HTTPS URL is set, automatically falls back to **Zero-Config Remote Access** when MA Remote Access is active, or stays in **Bot Only** mode.
+- **Auto (recommended):** Uses Direct HTTPS when a valid external HTTPS URL is set, automatically falls back to **Zero-Config Remote Access** when MA Remote Access is active and you have selected a host, or stays in **Bot Only** mode.
 - **Zero-Config Remote Access:** Uses MA 2.11 WebRTC (`#rid=MA-XXXX-XXXX`) with no domain or port forwarding needed.
 - **Direct HTTPS:** Uses your reverse proxy, Cloudflare Tunnel, or Tailscale Funnel URL.
 - **Bot Only:** Chat commands and inline keyboards only.
 
 Click **Save** to start the bot.
+
+For Remote Access, enter your own Mini App HTTPS URL or leave the field blank and enable “I agree to load the Mini App from trudenboy.github.io”. The switch starts off.
 
 ## Step 5: Control Music Assistant from Telegram
 
